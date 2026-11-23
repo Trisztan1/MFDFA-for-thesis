@@ -2,6 +2,19 @@
 
 ## Completed
 
+- **2026-11-23 — Phase 0: IAAFT instrument verification.**
+  Archived: `docs/completed-features/2026-11-23-phase-0-iaaft-instrument-verification.md`.
+  Results: `docs/results/2026-11-23-iaaft-phase0.md` — verdict: **limitation
+  confirmed, not an engine bug.** The surrogate-null shift on
+  lognormal-of-fGn reproduces in an independently structured reimplementation
+  (trajectory-identical to the engine) and in the published NoLiTSA
+  implementation (run unmodified outside the repo, BSD-3-Clause, archived
+  per-draw in the results record); the Gaussian machinery is clean (5.5 %
+  [3.1–9.6 %] at R=200, n=39); the stopping rule is exonerated. Review
+  status: no separate repo review report — the owner accepted after an
+  outside review whose findings (identical-counts coincidence check,
+  clustering-statistic replacement, scoped wording, oracle archive +
+  cleanup) were applied to the results record on 2026-11-23.
 - **2026-11-22 — Engine freeze for IAAFT calibration.**
   Archived: `docs/completed-features/2026-11-22-engine-freeze-for-iaaft-calibration.md`.
   Review: `docs/reviews/2026-11-22-engine-freeze-review.md` — approved with
@@ -36,19 +49,23 @@
     `docs/references/data-processing.md`). **If it cannot be calibrated for
     all series, that is an accepted outcome:** document it in the thesis
     limitations section (owner decision) and keep the shuffle test as the
-    weaker, valid test.
+    weaker, valid test. A scoped draft limitations paragraph, worded per
+    Phase 0's verified findings, is in
+    `docs/results/2026-11-23-iaaft-phase0.md`.
   - **Size study** (`validation/iaaft_size.py`): rejection rate at p <= 0.05
     under known-true nulls — fGn H=0.5/0.7/0.9 and lognormal-of-fGn at
     several tail strengths — R >= 200 realizations, n=39 surrogates,
     binomial intervals, fixed seeds; assert only on the Gaussian fGn case,
     print the heavy-tailed rates (review suggestion 1).
-  - **Precondition:** runs on the frozen engine (`v0.2-engine-frozen`,
-    protocol `validation/iaaft_protocol.json`, protocol sha256 in every
-    results row). The honest diagnostics (relative spectral error + stop
-    reason + the IAAFT F5 fix) landed in the engine-freeze feature; the
-    unreliability flag is decided here. Standing numbers to beat (review
-    2026-11-22): 82.5 % rejection under a true IAAFT null on
-    lognormal-of-fGn; cascade relative spectral error ~0.13.
+  - **Precondition met (Phase 0, 2026-11-23):** the instrument is
+    verified — the anti-conservatism on heavy-tailed data is a property of
+    the published algorithm, not a defect in our engine, so this feature
+    quantifies rather than debugs. Own measured numbers to build on:
+    lognormal rejection 70 % [54.6–81.9 %] (reviewer setup); Gaussian
+    sanity 5.5 % [3.1–9.6 %] at R=200, n=39; surrogate-null shortfall
+    1.3–2.4 sd_true across all three implementations. The honest
+    diagnostics landed in the engine-freeze feature; the unreliability
+    flag is decided here.
   - **Fidelity on the real sample data:** per-series relative spectral error,
     stop reason, and whether the observed width sits inside the surrogate
     null cloud; characterize tail heaviness. This answers "is it usable on

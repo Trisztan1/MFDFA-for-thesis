@@ -30,9 +30,10 @@ pages/mf_dfa.py             Multifractal (MF-DFA) analysis page
 pages/upload.py            CSV upload, preview, selection
 utils/pages_logic.py       Shared UI helpers (sidebar widgets, plot wrappers)
 utils/__init__.py          Empty package init
-validation/                MF-DFA numerical harness (14 files: 11 runnable scripts + 2 helpers + 1 data file)
+validation/                MF-DFA numerical harness (16 files: 12 runnable scripts + 3 helpers + 1 data file)
   _common.py               Shared bootstrap, standard pipeline, PASS/FAIL collector
   _protocol.py             Frozen-protocol loading + sha256/commit provenance hashes
+  _iaaft_ref.py            Independent IAAFT reimplementation (validation-only, numpy-only)
   iaaft_protocol.json      Frozen analysis protocol (source of truth for reported numbers)
   q_grid.py                q-grid alignment and column-count checks
   package_vs_ref.py        Package vs independent reference implementation
@@ -41,6 +42,7 @@ validation/                MF-DFA numerical harness (14 files: 11 runnable scrip
   negative_q_damage.py     Zero-run and constant-run hazard detection
   surrogate_test.py        Surrogate (shuffle) test p-value and behaviour
   iaaft_test.py            IAAFT surrogate unit + behavioural checks
+  iaaft_phase0.py          Phase 0 instrument verification (six experiments + oracle column)
   default_fit_band.py      Default fit band s >= 10 + fOU default-band check (F4/F8)
   protocol_check.py        Frozen-protocol field/value checks + hash printout
   fou_subtract_one.py      Slope-convention correctness (subtract_one toggle)
@@ -103,12 +105,12 @@ Shared UI helpers used by both analysis pages: session-state init (`session_chec
 ## 6. Entry points and validation
 
 - Application: `mfdfa_streamlit_start.py` — run with `.venv/bin/streamlit run mfdfa_streamlit_start.py`. Running a `pages/*.py` file directly bypasses the navigation sidebar.
-- Validation harness: 14 files under `validation/` — 11 runnable scripts plus the helpers `_common.py` (shared bootstrap) and `_protocol.py`, and the frozen `iaaft_protocol.json` — run individually (`.venv/bin/python validation/<script>.py`) or inspect for per-check thresholds. Each exits 0 on pass, 1 on fail. Import only compute-layer functions; never call plotting functions.
+- Validation harness: 16 files under `validation/` — 12 runnable scripts plus the helpers `_common.py` (shared bootstrap), `_protocol.py` (frozen-protocol hashes), `_iaaft_ref.py` (independent IAAFT reimplementation), and the frozen `iaaft_protocol.json` — run individually (`.venv/bin/python validation/<script>.py`) or inspect for per-check thresholds. Each exits 0 on pass, 1 on fail. Import only compute-layer functions; never call plotting functions.
 - No CLI, no package build, no test entry points.
 
 ## 7. Testing
 
-The `validation/` harness (11 runnable scripts + `_common.py`, plus `_protocol.py` and `iaaft_protocol.json` for the frozen protocol) exercises the app's own compute-layer functions against known ground truths: fGn (monofractal width baseline), binomial cascade (closed-form h(q)/τ(q)), and the installed MFDFA package vs an independent reference implementation. It also covers q-grid alignment, slope conventions, surrogate-test correctness, and zero/constant-run hazard detection. Run as `.venv/bin/python validation/<script>.py`; all scripts exit 0 on pass, 1 on fail.
+The `validation/` harness (12 runnable scripts + `_common.py`, plus `_protocol.py`, `_iaaft_ref.py` and `iaaft_protocol.json` for the frozen protocol) exercises the app's own compute-layer functions against known ground truths: fGn (monofractal width baseline), binomial cascade (closed-form h(q)/τ(q)), and the installed MFDFA package vs an independent reference implementation. It also covers q-grid alignment, slope conventions, surrogate-test correctness, and zero/constant-run hazard detection. Run as `.venv/bin/python validation/<script>.py`; all scripts exit 0 on pass, 1 on fail.
 
 There is no test framework, no CI, no pre-commit hooks. `basedpyright` is available for manual typechecking: `.venv/bin/basedpyright mfdfa_engine.py pages/ validation/`.
 
@@ -123,9 +125,9 @@ There is no test framework, no CI, no pre-commit hooks. `basedpyright` is availa
 ### Findings from the 2026-11-21 IAAFT review (docs/reviews/2026-11-21-iaaft-review.md)
 
 - **Algorithm:** confirmed correct — spectrum step, rank/distribution step (ties, stable sort), DC/Nyquist bins, seeding, exact value multiset; the `_surrogate_widths` refactor left shuffle outputs byte-identical (fGn p=0.9032/k=27, cascade p=0.0323/k=0).
-- **Calibration (F2):** the test is anti-conservative on heavy-tailed correlated data — on lognormal-of-fGn, where the IAAFT null is exactly true, it rejected 82.5% at a nominal 5%. Gaze displacement series are in that class; until a calibration study resolves this, an IAAFT p-value must not be read as evidence of nonlinear structure.
+- **Calibration (F2, Phase 0 verdict 2026-11-23):** the test is anti-conservative on heavy-tailed correlated data — on lognormal-of-fGn, where the IAAFT null is exactly true, it rejected 82.5% at a nominal 5% (review) and 70% [54.6–81.9%] in our reproduction. **Phase 0 confirmed this is a property of the published algorithm, not a defect in our engine** (see the Phase 0 subsection below). Gaze displacement series are in that class; an IAAFT p-value must not be read as evidence of nonlinear structure on heavy-tailed data.
 - **Diagnostics (F1, fixed 2026-11-22):** for non-Gaussian marginals the iteration stops on a plateau with a large relative spectral error (cascade: 0.122 mean / 0.134 max, all 30 surrogates via `tolerance`) while the old absolute-error readout looked tiny; the diagnostics now report relative error and stop reason in every run.
-- **Status:** the engine state is frozen as of 2026-11-22 (see the engine-freeze subsection below); calibration is the next feature; UI integration is deferred until it resolves.
+- **Status:** the engine state is frozen (2026-11-22, `v0.2-engine-frozen`); Phase 0 (2026-11-23) verified the instrument — the anti-conservatism is a genuine limitation, not a bug — and the calibration size study plus real-series fidelity is the next feature; UI integration stays deferred until it resolves.
 
 ### Findings from the 2026-11-22 engine-freeze review (docs/reviews/2026-11-22-engine-freeze-review.md)
 
@@ -133,6 +135,12 @@ There is no test framework, no CI, no pre-commit hooks. `basedpyright` is availa
 - **Blocking provenance action (owner):** at review time the results stamp recorded the pre-change HEAD, so the freeze is in force only after: commit → rerun `validation/protocol_check.py` → update the `engine_commit` line in `docs/results/2026-11-22-engine-freeze.md` → tag `v0.2-engine-frozen`.
 - **Finding 2 was checked and refuted (stale docs):** the review reported the captions/plot as an unrequested `fit_end` → `fit_end − 1` change; that display fix landed 2026-11-21 in commit `97d79ea` (the diff's pre-change caption already used `lag_mf[fit_end − 1]`; both gray bands use it and `grep "min(fit_end"` finds nothing). The reviewer read no `.md` files.
 - **Accepted minor notes:** `default_fit_start` can clamp below s = 10 on a pathological narrow grid without the warning firing (cannot happen with the current 85–90-lag grids; documented, no code change); the pre-change "fails before" state was an `AttributeError` rather than an assertion (acceptable, stated in the results file); the app default band measurably differs from the protocol band (fGn H +0.02..+0.055) — handled by the protocol's `role` declaration: thesis numbers quote only the protocol pipeline.
+
+### Phase 0 — IAAFT instrument verification (2026-11-23, docs/results/2026-11-23-iaaft-phase0.md)
+
+- **Verdict: limitation confirmed.** On lognormal-of-fGn (σ=1.5, H=0.8, N=4096) the surrogate null sits 1.3–2.4 sd_true below the true-null cloud in our engine, in an independently structured reimplementation (trajectory-identical to the engine — evidence of faithful implementation, not independent evidence), and in the published third-party NoLiTSA implementation (run unmodified, BSD-3-Clause, in a throwaway environment outside the repo; the run record and script text are embedded in the results file; the environment was deleted and the uv cache pruned). On the Gaussian control the machinery is clean: "no bias found" on all draws and a 5.5% [3.1–9.6%] false-alarm rate at R=200, n=39.
+- **Exonerated:** the stopping rule (widths do not move at `tol=0`, `max_iter=5000`) and the Gaussian machinery end to end. The clustering-erosion hypothesis is not supported by the replacement gap statistics; the mechanism behind the width shortfall stays open.
+- **Harness changes:** `validation/_iaaft_ref.py` (numpy-only reimplementation; must not import or call engine IAAFT code) and `validation/iaaft_phase0.py` (six pre-registered experiments, five assertions; a failed assertion exits 1 and stops the feature for review). No engine, page, or protocol changes; the freeze tag stays valid.
 
 ## 8. Conventions
 
