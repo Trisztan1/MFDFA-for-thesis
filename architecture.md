@@ -1,6 +1,6 @@
 # Architecture
 
-Actual architecture of the MF-DFA thesis app, as verified by reading the code on 2026-11-19. This file documents what exists; it does not describe planned functionality.
+Actual architecture of the MF-DFA thesis app, as verified by reading the code on 2026-12-02. This file documents what exists; it does not describe planned functionality.
 
 ## 1. Overview
 
@@ -30,7 +30,7 @@ pages/mf_dfa.py             Multifractal (MF-DFA) analysis page
 pages/upload.py            CSV upload, preview, selection
 utils/pages_logic.py       Shared UI helpers (sidebar widgets, plot wrappers)
 utils/__init__.py          Empty package init
-validation/                MF-DFA numerical harness (16 files: 12 runnable scripts + 3 helpers + 1 data file)
+validation/                MF-DFA numerical harness (17 files: 13 runnable scripts + 3 helpers + 1 data file)
   _common.py               Shared bootstrap, standard pipeline, PASS/FAIL collector
   _protocol.py             Frozen-protocol loading + sha256/commit provenance hashes
   _iaaft_ref.py            Independent IAAFT reimplementation (validation-only, numpy-only)
@@ -41,9 +41,10 @@ validation/                MF-DFA numerical harness (16 files: 12 runnable scrip
   cascade_pipeline.py      Binomial cascade vs closed-form theory (two-tier)
   negative_q_damage.py     Zero-run and constant-run hazard detection
   surrogate_test.py        Surrogate (shuffle) test p-value and behaviour
-  iaaft_test.py            IAAFT surrogate unit + behavioural checks
+  iaaft_test.py            IAAFT surrogate unit + behavioural checks; 1e-11 pin tolerance
   iaaft_phase0.py          Phase 0 instrument verification (six experiments + oracle column)
-  default_fit_band.py      Default fit band s >= 10 + fOU default-band check (F4/F8)
+  band_rule.py             Pre-specified MF-DFA band edge cases + constant-run sweep
+  default_fit_band.py      Default DFA band + app MF-DFA rule band + fOU checks (F4/F8)
   protocol_check.py        Frozen-protocol field/value checks + hash printout
   fou_subtract_one.py      Slope-convention correctness (subtract_one toggle)
   hq_fit_quality.py        R² fit-quality regression test (append-bug trap)
@@ -86,12 +87,12 @@ All plotting functions call `st.plotly_chart` directly, so the engine module is 
 
 - `home.py` — `set_page_config`, title, one-line intro, and a "Mi is az az MFDFA?" header with no content under it yet.
 - `dfa.py` — monofractal page. Sidebar toggle "Generálj jelet": **on** → fOU parameters, `generate_fou`, `run_mfdfa` (default q-range −5..5), `get_dfa`, `fit_dfa_exponent` with default `subtract_one=True` (fOU is level-like; slope ≈ H+1). **off** → uploaded-data branch: session checks, `file_check`, validation (exactly 1 column, numeric, all finite — otherwise `st.error` + `st.stop`), sampling-rate-derived time axis, same pipeline with `subtract_one=False` (uploaded signals are increment-like, e.g. velocity; slope ≈ H).
-- `mf_dfa.py` — multifractal page. **Cascade branch**: `binomial_cascade`, full MF-DFA pipeline, empirical raw + robust spectrum stats, and theoretical comparison — both the asymptotic Δα and the finite-q theoretical spectrum — reported as % errors. **Uploaded branch**: same pipeline plus an optional shuffled-surrogate test (sidebar button, parameters `n_surrogates` default 100, seed). Both branches gate the h(q)/τ(q)/spectrum display on `get_valid_fitting_range` (all finite and positive fluctuations in the fit band) and show a warning otherwise. Robustness knobs `q_width_max = 4`, `positive_q_only = False` are hardcoded at the top of `main()`.
+- `mf_dfa.py` — multifractal page. Both branches use the pre-specified MF-DFA band rule from `utils.pages_logic` (`mf_band_rule`): `fit_start` defaults to the constant-run start, `fit_end` to the primary end, and the fit-end slider is capped at the exclusive `N/4` end. The sidebar offers the prescribed/manual band mode and shows `L`, `s_min`, primary/sensitivity ranges and `N//4`. **Cascade branch**: `binomial_cascade`, full MF-DFA pipeline, empirical raw + robust spectrum stats, and theoretical comparison — both the asymptotic Δα and the finite-q theoretical spectrum — reported as % errors. **Uploaded branch**: same pipeline plus an optional shuffled-surrogate test (sidebar button, parameters `n_surrogates` default 100, seed). A valid primary/manual band gates the fitted h(q)/τ(q)/spectrum and surrogate path on `get_valid_fitting_range`. A failed pre-specified rule shows only raw F(s) curves from the no-fit helper; it does not call `compute_hq`, draw fit lines/R², report a valid width/spectrum, or run the surrogate. Short/empty inputs are stopped by `mfdfa_input_guard`; manual changes are labelled exploratory, and the surrogate always uses the same active `fit_start`/`fit_end` as the observed width. Robustness knobs `q_width_max = 4`, `positive_q_only = False` are hardcoded at the top of `main()`.
 - `upload.py` — multi-file CSV uploader stored as DataFrames in `st.session_state.database` keyed by filename; selectbox + "Load file" sets `selected_file`; "Delete files" clears the database and bumps `uploader_key_version` to force a fresh uploader widget; loading a file resets `analysis_started` and `surrogate_test_run`.
 
 ### utils/pages_logic.py
 
-Shared UI helpers used by both analysis pages: session-state init (`session_checks`), file access (`file_check`), time-axis construction (`getting_time`), signal length display, fitting-range validity (`get_valid_fitting_range`, `valid_conditional_display`), the pure default-band helper (`default_fit_start`: first lag ≥ 10, clamped to the slider maximum; the fit sliders default to the validated band while a lower start stays selectable), sidebar widgets (fOU / cascade parameters, DFA / MF-DFA parameters, fitting-range sliders, sampling rate, step, surrogate parameters, analysis/clear buttons), and plot wrappers (`raw_signal_plot`, `integrated_signal_plot`, `fluctuation_function_plot`, `fluctuation_mfdfa_plot`, `gen_hurst_plot`, `mass_exponent_plot`, `singularity_spectrum_plot`, `spectrum_statistics_plot`) that add a Hungarian subheader/caption and delegate to `mfdfa_engine`.
+Shared UI helpers used by both analysis pages: session-state init (`session_checks`), file access (`file_check`), time-axis construction (`getting_time`), signal length display, fitting-range validity (`get_valid_fitting_range`, `valid_conditional_display`), the DFA default-band helper (`default_fit_start`: first lag ≥ 10, clamped to the slider maximum), the MF-DFA band rule (`longest_const_run`, `band_min_scale`, `band_start_index`, `band_rule_satisfied`, `lag_stop_default`, `fit_end_max_index`, `band_end_indices`, `band_span_ok`, `mf_band_rule`), short-input preflight (`mfdfa_input_status`, `mfdfa_input_guard`), exploratory/confirmatory state (`mf_band_display_state` with `can_show_curves`, `can_fit`, `can_show_full`), sidebar widgets (fOU / cascade parameters, DFA / MF-DFA parameters, band-mode/preset, fitting-range sliders, sampling rate, step, surrogate parameters, analysis/clear buttons), and plot wrappers (`raw_signal_plot`, `integrated_signal_plot`, `fluctuation_function_plot`, `fluctuation_mfdfa_plot`, `exploratory_fluctuation_plot`, `gen_hurst_plot`, `mass_exponent_plot`, `singularity_spectrum_plot`, `spectrum_statistics_plot`). The wrappers add Hungarian captions; the normal fitted wrappers delegate to `mfdfa_engine`, while `exploratory_fluctuation_plot` is an additive no-fit F(s) renderer for failed MF-DFA bands.
 
 ## 5. Relationships and data flow
 
@@ -99,20 +100,46 @@ Shared UI helpers used by both analysis pages: session-state init (`session_chec
 - **Upload flow:** `upload.py` → `st.session_state.database[filename]` → `selected_file` → `dfa.py`/`mf_dfa.py` read the DataFrame via `file_check()` → validation → 1-D float signal → MF-DFA pipeline → plots. `sampling_rate` (default 150 Hz) only builds the time axis (`getting_time`); no coordinate processing happens in the pages.
 - **Analysis gating:** `analysis_started` (set by "Analízis megkezdése", cleared by "Analízis törlése" or by loading a new file) controls whether the uploaded-data analysis runs; `surrogate_test_run` (set by "Run surrogate test") triggers exactly one surrogate computation, then resets to `False`.
 - **Monofractal pipeline:** `run_mfdfa` (full q grid) → `get_dfa` (q=2 column) → `fit_dfa_exponent` → F(s) plot with fit line, H and R² readout.
-- **Multifractal pipeline:** `run_mfdfa` → `compute_hq` → `spectrum` → `spectrum_stats` (raw) + `spectrum_width_robust` (trimmed) → plots. Cascade branch adds `cascade_theoretical_*` comparison; uploaded branch optionally adds `shuffled_surrogate_test`. The IAAFT test (`iaaft_surrogate_test`) exists in the engine and harness but has no page wiring yet. The engine state was frozen on 2026-11-22 (protocol `validation/iaaft_protocol.json`, tag `v0.2-engine-frozen`); calibration is the next feature and UI integration stays deferred until it resolves (`plan.md`).
+- **Multifractal pipeline:** `run_mfdfa` → `longest_const_run` → `mf_band_rule` → active prescribed/manual band → `compute_hq` → `spectrum` → `spectrum_stats` (raw) + `spectrum_width_robust` (trimmed) → plots. If the rule fails (`start_ok`/`span_ok`) the page takes the no-fit exploratory branch: raw F(s) curves only, no h(q) fit, width, spectrum or surrogate. If the rule is available and the active slice is valid, valid manual bands remain exploratory and the primary band is confirmatory; the optional `shuffled_surrogate_test` receives the same active band. Cascade branch adds `cascade_theoretical_*` comparison. The IAAFT test (`iaaft_surrogate_test`) exists in the engine and harness but has no page wiring yet. The engine state was frozen on 2026-11-22 (protocol `validation/iaaft_protocol.json`, tag `v0.2-engine-frozen`); calibration is a separate deferred feature (`plan.md`).
 - **Slope convention:** `fit_dfa_exponent(subtract_one=...)` — `True` for integrated/level signals (generated fOU; slope ≈ H+1), `False` for increment/noise-like signals (uploaded series; slope ≈ H).
 
 ## 6. Entry points and validation
 
 - Application: `mfdfa_streamlit_start.py` — run with `.venv/bin/streamlit run mfdfa_streamlit_start.py`. Running a `pages/*.py` file directly bypasses the navigation sidebar.
-- Validation harness: 16 files under `validation/` — 12 runnable scripts plus the helpers `_common.py` (shared bootstrap), `_protocol.py` (frozen-protocol hashes), `_iaaft_ref.py` (independent IAAFT reimplementation), and the frozen `iaaft_protocol.json` — run individually (`.venv/bin/python validation/<script>.py`) or inspect for per-check thresholds. Each exits 0 on pass, 1 on fail. Import only compute-layer functions; never call plotting functions.
+- Validation harness: 17 files under `validation/` — 13 runnable scripts plus the helpers `_common.py` (shared bootstrap), `_protocol.py` (frozen-protocol hashes), `_iaaft_ref.py` (independent IAAFT reimplementation), and the frozen `iaaft_protocol.json` — run individually (`.venv/bin/python validation/<script>.py`) or inspect for per-check thresholds. Each exits 0 on pass, 1 on fail. Import only compute-layer functions; never call plotting functions. `iaaft_phase0.py` requires external oracle fixtures and has an owner-approved waiver for experiments 3–6 in `docs/results/2026-12-02-band-rule.md`.
 - No CLI, no package build, no test entry points.
 
 ## 7. Testing
 
-The `validation/` harness (12 runnable scripts + `_common.py`, plus `_protocol.py`, `_iaaft_ref.py` and `iaaft_protocol.json` for the frozen protocol) exercises the app's own compute-layer functions against known ground truths: fGn (monofractal width baseline), binomial cascade (closed-form h(q)/τ(q)), and the installed MFDFA package vs an independent reference implementation. It also covers q-grid alignment, slope conventions, surrogate-test correctness, and zero/constant-run hazard detection. Run as `.venv/bin/python validation/<script>.py`; all scripts exit 0 on pass, 1 on fail.
+The `validation/` harness (13 runnable scripts + `_common.py`, plus `_protocol.py`, `_iaaft_ref.py` and `iaaft_protocol.json` for the frozen protocol) exercises the app's own compute-layer functions against known ground truths: fGn (monofractal width baseline), binomial cascade (closed-form h(q)/τ(q)), and the installed MFDFA package vs an independent reference implementation. It also covers q-grid alignment, slope conventions, surrogate-test correctness, zero/constant-run hazard detection, the pre-specified MF-DFA band rule, and the no-fit exploratory state. Run as `.venv/bin/python validation/<script>.py`; all scripts exit 0 on pass, 1 on fail. The standing 11-script harness passes; `iaaft_test.py` uses the approved environment-tolerant statistic comparison. `iaaft_phase0.py` has a recorded owner-approved waiver for the unavailable external oracle fixtures.
 
 There is no test framework, no CI, no pre-commit hooks. `basedpyright` is available for manual typechecking: `.venv/bin/basedpyright mfdfa_engine.py pages/ validation/`.
+
+### Pre-specified MF-DFA fit band (accepted 2026-12-02)
+
+- **Status:** Accepted; archived at
+  `docs/completed-features/2026-12-02-pre-specified-mf-dfa-fit-band.md`.
+  Results: `docs/results/2026-12-02-band-rule.md`. Reviews:
+  `docs/reviews/2026-12-02-band-rule.md`,
+  `docs/reviews/2026-12-02-band-rule-followup.md`, and
+  `docs/reviews/2026-12-02-band-rule-closure.md`.
+- **Rule:** constant-run start `max(10, 2*L + 1)`, primary end
+  `max(int(n_fit / 1.5), one-decade floor)`, sensitivity end
+  `int(n_fit / 2)`, all capped within `N//4`; factor 2 was selected by the
+  dated sweep. `MIN_DECADES = 1.0`, `MIN_BAND_POINTS = 6`.
+- **UI:** prescribed/manual band mode, `N/4` fit cap, short/empty preflight,
+  and captions for `L`, `s_min`, both bands and `N//4`. A failed rule shows
+  raw F(s) curves only, with no `compute_hq`, fit line, R², valid
+  width/spectrum or surrogate execution. A valid manual band remains
+  exploratory and uses the same active band for width and surrogate.
+- **Verification:** `validation/band_rule.py` covers the helper/short-state
+  cases and sweep; `validation/default_fit_band.py` checks the app MF band;
+  the 11-script standing harness passes after the approved `1e-11` IAAFT
+  statistic tolerance. `validation/iaaft_phase0.py` has an owner-approved
+  waiver for experiments 3–6 because the external NoLiTSA oracle fixtures are
+  unavailable; the earlier 2026-11-23 record remains the reference evidence.
+- **Freeze:** no changes to `mfdfa_engine.py` or
+  `validation/iaaft_protocol.json`; no dependency changes.
 
 ### Findings from the 2026-11-21 engine review (docs/reviews/2026-11-21-engine-review.md)
 
@@ -146,7 +173,7 @@ There is no test framework, no CI, no pre-commit hooks. `basedpyright` is availa
 
 - UI text Hungarian; identifiers and most comments English (some Hungarian comments in the engine).
 - Engine functions return plain tuples; pages unpack them positionally.
-- `fit_start`/`fit_end` are integer slider indices into `lag_mf`, passed directly into all fitting functions; the resulting scale window is shown via a sidebar caption. The fit band defaults to the validated lower bound (first lag with s ≥ 10, `utils.pages_logic.default_fit_start`); the slider still allows a lower start.
+- `fit_start`/`fit_end` are integer slider indices into `lag_mf`, passed directly into all fitting functions; the resulting scale window is shown via a sidebar caption. The MF-DFA fit band defaults to the `mf_band_rule` primary band; a manual band remains available and is labelled exploratory. The DFA page retains the validated lower bound (`default_fit_start`: first lag with s ≥ 10). The MF-DFA fit-end slider is capped at the exclusive `N/4` index; the display grid may still be extended.
 - The frozen protocol `validation/iaaft_protocol.json` is the source of truth for reported numbers; the app's widget defaults differ and are recorded in its `app_defaults` section. Every experiment writes a dated, hash-stamped record under `docs/results/`.
 - q≈0 is excluded by construction (`run_mfdfa` drops `|q| <= 0.1`; the q-range widgets cannot produce 0 either).
 - Dependencies are fully pinned; environment rebuilt via `uv pip sync requirements.txt`.

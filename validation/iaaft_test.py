@@ -12,8 +12,9 @@
      iteration must count as the stopping rule, not as capped.
 2. Behavioural checks via engine.iaaft_surrogate_test (n=30, seed=5,
    standard harness pipeline):
-   - the six width statistics are byte-identical to the pre-change values
-     (captured before the diagnostics change; p fGn=25/31, cascade=1/31);
+   - the six width statistics match the pre-change values within a documented
+     absolute tolerance of 1e-11 (captured before the diagnostics change;
+     p fGn=25/31, cascade=1/31);
    - fGn H=0.7 (a linear process) is NOT significant;
    - cascade p=0.3, 14 levels IS significant;
    - diagnostics are informative: fGn converges with a tiny relative
@@ -49,9 +50,14 @@ MAX_REL_SPECTRAL_ERROR = 1e-5
 CONVERGENCE_ITER = 51
 CONVERGENCE_REASON = "tolerance"
 
+# Owner-approved 2026-12-02 test-only tolerance: the same source and pinned
+# dependencies can differ in the last floating-point bits across rebuilt
+# environments (~1e-12 observed). This is not an engine/protocol change.
+PIN_ABS_TOL = 1e-11
+
 # Full-precision reprs captured from the engine BEFORE the R1 diagnostics
 # change (same seeds, standard harness pipeline). The diagnostics change is
-# reporting-only, so these must stay byte-identical.
+# reporting-only, so these remain the reference values within PIN_ABS_TOL.
 EXPECTED_FGN = [
     "0.05039092604199815", "0.04875894232227118", "0.022067784905532743",
     "0.019880355787205147", "0.09579943724456229", "0.8387096774193549",
@@ -60,6 +66,14 @@ EXPECTED_CASCADE = [
     "0.9794787437834299", "0.9806385251246499", "0.16273502432347575",
     "0.7091116593288517", "1.260941173591316", "0.03225806451612903",
 ]
+
+
+def pinned_stats_match(got, expected):
+    """Compare full-precision pinned statistics within the approved tolerance."""
+    got_values = np.asarray([float(v) for v in got], dtype=float)
+    expected_values = np.asarray([float(v) for v in expected], dtype=float)
+    max_diff = float(np.max(np.abs(got_values - expected_values)))
+    return bool(np.allclose(got_values, expected_values, rtol=0, atol=PIN_ABS_TOL)), max_diff
 
 
 def p_form_ok(c: "Check", label: str, p: float, n: int) -> int:
@@ -150,9 +164,9 @@ def main() -> None:
           f"95% interval=[{lo:.4f}, {hi:.4f}] p={p:.4f}")
     print_diagnostics("fGn", diag, N_SURROGATES)
     got = [repr(float(v)) for v in res[:6]]
-    c.ok("fGn: six width statistics byte-identical to the pre-change values",
-         got == EXPECTED_FGN,
-         "reprs match" if got == EXPECTED_FGN else f"got {got}")
+    pin_ok, max_diff = pinned_stats_match(got, EXPECTED_FGN)
+    c.ok(f"fGn: six width statistics match pinned values within {PIN_ABS_TOL:.0e}",
+         pin_ok, f"max|diff|={max_diff:.3e}; got={got}")
     k = p_form_ok(c, "fGn", p, N_SURROGATES)
     c.ok("fGn (linear process) is NOT significant", p > 0.05,
          f"p={p:.4f} (k={k}, threshold 0.05)")
@@ -172,9 +186,9 @@ def main() -> None:
           f"95% interval=[{lo_c:.4f}, {hi_c:.4f}] p={p_c:.4f}")
     print_diagnostics("cascade", diag_c, N_SURROGATES)
     got_c = [repr(float(v)) for v in res_c[:6]]
-    c.ok("cascade: six width statistics byte-identical to the pre-change values",
-         got_c == EXPECTED_CASCADE,
-         "reprs match" if got_c == EXPECTED_CASCADE else f"got {got_c}")
+    pin_ok_c, max_diff_c = pinned_stats_match(got_c, EXPECTED_CASCADE)
+    c.ok(f"cascade: six width statistics match pinned values within {PIN_ABS_TOL:.0e}",
+         pin_ok_c, f"max|diff|={max_diff_c:.3e}; got={got_c}")
     k_c = p_form_ok(c, "cascade", p_c, N_SURROGATES)
     c.ok("cascade p=0.3 IS significant", p_c <= 0.05,
          f"p={p_c:.4f} (k={k_c}, threshold 0.05)")

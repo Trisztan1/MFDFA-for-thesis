@@ -33,6 +33,9 @@ fit from s ≥ 10 → h(−4) = 1.781, robust width 1.623 vs theory 1.546.
 
 **Rule: start the fit band at s ≥ 10 samples.**
 
+The start is the larger of this bound and the constant-run rule in §2; the
+app applies the combined rule through `utils/pages_logic.mf_band_rule`.
+
 ### 2. Constant-value runs poison negative q (upstream issue)
 
 Linear interpolation of missing gaze samples creates constant-velocity runs.
@@ -44,8 +47,11 @@ stays finite and positive). Exact-zero runs are caught (the gate blocks
 them); constant-value runs are not.
 
 **Rule: the gaze processor must cap interpolation gaps below the smallest
-fitted scale (or the fit must start above the longest constant run). This is
-handled upstream; the app has no defense against it.**
+fitted scale, and the fit must start above the longest constant run. The app
+now applies the pre-specified start `s_min = max(10, 2 * L + 1)`, where `L`
+is the longest constant run and the factor 2 was selected by
+`validation/band_rule.py`; the upstream cap remains the first line of
+defense.**
 
 ### 3. Report the robust width, not the raw width
 
@@ -76,11 +82,19 @@ The fractional Ornstein–Uhlenbeck signal is walk-like only below its
 mean-reversion timescale. Above the crossover (roughly 1/theta time units =
 1/(theta × delta_t) samples) the DFA slope bends toward 0 and the
 H = slope − 1 correction stops being valid. With the default theta = 0.3,
-delta_t = 0.001 the crossover is ~3,333 samples, so `lag_stop ≤ 3.5` is safe;
-the default `lag_stop = 3.0` (max 1,000 samples) never crosses it. If you
+delta_t = 0.001 the crossover is ~3,333 samples, so `lag_stop ≤ 3.5` is safe; the DFA page's
+default `lag_stop = 3.0` (max 1,000 samples) never crosses it. If you
 change theta or delta_t, recalculate: crossover_samples ≈ 1/(theta × delta_t).
 
 **Rule: keep the DFA fit band below 1/(theta × delta_t) samples.**
+
+For the MF-DFA page, the lag grid is capped at `N/4` by default. The
+pre-specified fit band uses the protocol top trim (`int(n_fit / 1.5)`) or the
+one-decade floor, whichever is larger; the sensitivity band uses
+`int(n_fit / 2)`. The grid may be extended for display, but the fit band never
+goes above `N/4`; the sliders are exploratory, the pre-specified band is the
+confirmatory one. A band shorter than one decade or with fewer than six
+points is flagged as too short, not fitted.
 
 ### 6. Asymmetry sign convention — check before quoting
 
@@ -101,7 +115,9 @@ conclusion carefully.
 
 ## Validation status
 
-All 9 harness scripts pass (fixed seeds, printed versions):
+The standing harness is documented in `architecture.md`;
+`validation/band_rule.py` covers the band rule. In the reference environment
+the scripts pass (fixed seeds, printed versions):
 package ≡ independent reference implementation to 3.1e-16; q/lag/column
 alignment holds for every q_num tried (21/51/100/101); fGn spurious width
 baseline 0.070 ± 0.031 (raw) / 0.056 ± 0.024 (robust); deterministic cascade

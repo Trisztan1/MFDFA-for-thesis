@@ -2,6 +2,22 @@
 
 ## Completed
 
+- **2026-12-02 — Pre-specified MF-DFA fit band.**
+  Archived: `docs/completed-features/2026-12-02-pre-specified-mf-dfa-fit-band.md`.
+  Results: `docs/results/2026-12-02-band-rule.md`.
+  Reviews: `docs/reviews/2026-12-02-band-rule.md`,
+  `docs/reviews/2026-12-02-band-rule-followup.md`, and
+  `docs/reviews/2026-12-02-band-rule-closure.md`.
+  Adds the reproducible constant-run/`N/4` band rule, prescribed/manual band
+  mode, short-input guard, sensitivity band, and F(s)-only exploratory path
+  for failed bands. `validation/band_rule.py` covers the helper/sweep and
+  boundary behavior; `validation/default_fit_band.py` checks the real app
+  band. Final verification: 49 band-rule checks, 11/11 standing scripts,
+  typecheck at the 19-error baseline, and no engine/protocol changes.
+  Approved verification notes: the IAAFT statistic comparison uses the
+  documented `1e-11` environment tolerance, and Phase 0 experiments 3–6 are
+  waived because the external NoLiTSA oracle fixtures are unavailable; the
+  completed 2026-11-23 record remains the reference evidence.
 - **2026-11-23 — Phase 0: IAAFT instrument verification.**
   Archived: `docs/completed-features/2026-11-23-phase-0-iaaft-instrument-verification.md`.
   Results: `docs/results/2026-11-23-iaaft-phase0.md` — verdict: **limitation
@@ -40,6 +56,10 @@
 
 ## Planned (accepted by owner, not yet specified)
 
+- **MF-DFA results UI and CSV export** (next focus; separate feature, not yet
+  specified): define the exact displayed result values, output CSV schema,
+  band/parameter/seed provenance, download filenames, and tests for exported
+  values. Keep this separate from the IAAFT calibration/UI work below.
 - **IAAFT calibration for the thesis data** (source:
   `docs/reviews/2026-11-21-iaaft-review.md`; owner decision 2026-11-22):
   - **Goal:** determine whether the IAAFT test can be calibrated to be
@@ -130,9 +150,8 @@
   and surface the Tier 1–3 reliability panel and the A+C interpretation rule
   from the calibration feature (Tier 1 is IAAFT-independent and can ship
   before the selector; Tier 2 activates with the IAAFT run). Load the
-  `developing-with-streamlit` skill (see AGENTS.md). Candidate to also absorb
-  the owner's planned CSV export of results (session-state storage +
-  download at the end).
+  `developing-with-streamlit` skill (see AGENTS.md). CSV export is tracked
+  separately in the planned results UI/export item above.
 
 ## Upstream (gaze_processor project — separate repository)
 
