@@ -155,3 +155,31 @@ There is no test framework, no CI, no pre-commit hooks. `basedpyright` is availa
 
 - The purpose of the `t_final ** H` amplitude scaling inside `generate_fou` is not documented in the code; it is reproduced as-is above without interpreting it.
 - The default 150 Hz sampling rate is only a display assumption for uploaded series; the code does not verify it against the actual data.
+
+## Literature corpus (`docs/papers/`)
+
+Raw paper PDFs, extracted text and short notes, maintained by the `researcher` subagent. The subagent writes only under `docs/papers/`, reads the commands below from this file, and uses the project-local `arxiv` MCP only for explicit arXiv, mathematics or LaTeX requests (the global `papers` MCP is the default for searches). The toolchain under `schemas/` and `scripts/` is a read-only copy of `~/.config/opencode/literature/`; never edit the project copies.
+
+```text
+docs/papers/raw/          immutable source PDFs (gitignored: *.pdf)
+docs/papers/text/         full extracted text (<id>.md)
+docs/papers/notes/        short notes
+docs/papers/index/        bibliography.jsonl (single source of truth), provenance.jsonl
+                          (append-only event log), topics.md + reading-queue.md (regenerated)
+docs/papers/.venv/        project-local Python environment (gitignored)
+docs/papers/.mcp-papers/  arxiv MCP storage (gitignored, server-managed)
+schemas/                  JSON schemas (read-only copy)
+scripts/                  toolchain scripts (read-only copy)
+```
+
+Commands:
+
+```sh
+docs/papers/.venv/bin/python scripts/fetch_paper.py --id <id> --url <url>
+docs/papers/.venv/bin/python scripts/extract_paper.py --probe
+docs/papers/.venv/bin/python scripts/extract_paper.py --id <id>
+docs/papers/.venv/bin/python scripts/extract_paper.py --id <id> --import docs/papers/.mcp-papers/<id>.md
+docs/papers/.venv/bin/python scripts/extract_paper.py --check docs/papers/text/<id>.md
+docs/papers/.venv/bin/python scripts/validate_index.py
+docs/papers/.venv/bin/python scripts/rebuild_index.py
+```

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Provenance event",
+  "description": "One append-only event, one JSON object per line in docs/papers/index/provenance.jsonl. Every key is always present; unknown values are null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ts",
+    "event",
+    "tool",
+    "query",
+    "result_count",
+    "paper_id",
+    "outcome",
+    "detail"
+  ],
+  "properties": {
+    "ts": { "type": "string", "format": "date-time" },
+    "event": {
+      "enum": ["search", "download", "extraction", "note", "failure", "user_notified"]
+    },
+    "tool": { "type": ["string", "null"] },
+    "query": { "type": ["string", "null"] },
+    "result_count": { "type": ["integer", "null"], "minimum": 0 },
+    "paper_id": { "type": ["string", "null"] },
+    "outcome": { "type": "string", "minLength": 1 },
+    "detail": { "type": ["string", "null"] }
+  }
+}

@@ -8,3 +8,8 @@ opencode.json
 .gitignore.swp
 docs/sample_data/
 .claude/
+
+docs/papers/.venv/
+docs/papers/.mcp-papers/
+docs/papers/raw/*.pdf
+docs/papers/text/*.md
