@@ -73,6 +73,50 @@
   - **Decision rule (fixed in the spec):** usable if the Gaussian fGn case is
     calibrated and the data-like heavy-tailed false-alarm rate stays bounded
     (about <= 10 %); otherwise the limitations route.
+  - **Interpretation rule (adopted 2026-11-23, pre-registered before any
+    real-data IAAFT run).** Two parts, both fixed in the spec:
+    - **A — class-level rule.** Gaze displacement series are heavy-tailed
+      and zero-inflated, so their IAAFT p-values are treated as hints, not
+      evidence of nonlinear structure; the shuffle test carries the
+      temporal-structure claim. The characteristics panel (below) is
+      reported for transparency and for the methods/appendix, not used to
+      gate individual trials. The ceiling of the thesis claim is therefore
+      "temporal organisation beyond the value distribution" (shuffle level)
+      unless the calibration study finds a usable sub-condition.
+    - **C — p-value rule.** Report `k` (number of surrogates at least as
+      extreme as the observed width) alongside `p`. With n=19, "significant
+      at 5 %" means exactly `k = 0` (the observed width beats all
+      surrogates); `k >= 1` gives `p >= 0.10`. On a flagged series a
+      rejection is the expected artifact (Phase 0: 70 % [54.6–81.9 %]
+      under a true null) and a non-rejection is also weak evidence
+      (bad-class miss ~30 %, plus the Räth power caveat) — both directions
+      are compromised, so the p-value stops being the quantity of interest
+      on flagged series.
+    - The calibration study may strengthen this rule (turn anchors into
+      calibrated thresholds); it cannot weaken it.
+  - **Reliability panel — Tier 1–3 (adopted 2026-11-23; to be specified
+    with this feature).** Source and numbers:
+    `docs/references/2026-11-23-iaaft-limitations-and-reliability-thresholds.md`
+    (§3 table; anchors in §2.1 and §3).
+    - **Tier 1 — upload-time battery** (IAAFT-independent, cheap): N, zero
+      %, longest zero run, distinct-value share; skewness, excess kurtosis,
+      p99/sd, max/sd, fraction |z|>3; ACF(1). Displayed as a position
+      between the Phase 0 anchor columns (clean class vs bad class), not as
+      a binary verdict. Recomputed from the series in the app (do not
+      require `qc.csv`). Doubles as MF-DFA sanity information (zero runs,
+      N, negative-q fragility).
+    - **Tier 2 — IAAFT run diagnostics** (the engine already returns most):
+      relative spectral error mean/max, iteration count and stop-reason
+      mix, max |ΔACF| between data and surrogates over a few lags
+      (Kugiumtzis pre-test; not currently computed — add it), and `k` next
+      to `p`.
+    - **Tier 3 — caution context** (never used to gate): end-point mismatch
+      |x1-xN|/sd, spectral peak prominence, windowed-sd modulation depth,
+      dominant-period drift, increment skewness.
+    - **Not to build:** automatic binary "IAAFT invalid" verdicts; the
+      Timmer/Faes non-stationarity numbers as app thresholds (they come
+      from other surrogate families and statistics); kurtosis cut-offs
+      presented as calibrated.
   - **Optional remedy if miscalibration persists:** parametric-bootstrap null
     (fit a linear model, rescale to the data distribution, build the null
     from fresh realizations) as a second null — review suggestion 4; needs
@@ -83,7 +127,9 @@
   unified results table + `(k, n)` + alpha=0.05 verdict line. Must state the
   null as "linear Gaussian process, rescaled" (not "no cascade"), show the
   surrogate null distribution (mean/sd/interval) next to the observed width,
-  and surface the unreliability flag from the calibration feature. Load the
+  and surface the Tier 1–3 reliability panel and the A+C interpretation rule
+  from the calibration feature (Tier 1 is IAAFT-independent and can ship
+  before the selector; Tier 2 activates with the IAAFT run). Load the
   `developing-with-streamlit` skill (see AGENTS.md). Candidate to also absorb
   the owner's planned CSV export of results (session-state storage +
   download at the end).
