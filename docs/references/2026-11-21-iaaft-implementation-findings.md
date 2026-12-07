@@ -1,5 +1,10 @@
 # IAAFT surrogate test — implementation findings
 
+> **Project status (2026-12-06):** This is an implementation reference only.
+> IAAFT is not calibrated for the thesis data class and is not used for
+> inferential thesis claims. Calibration remains an optional future feature;
+> see `plan.md`.
+
 Prepared 2026-11-21 for the MF-DFA thesis app. Scope: how to **implement** the
 Iterated Amplitude Adjusted Fourier Transform (IAAFT) surrogate test in this
 repository. Research questions about what IAAFT can or cannot prove are out of

@@ -1,5 +1,11 @@
 # IAAFT limitations — signal characteristics and reliability thresholds
 
+> **Project status (2026-12-06):** Calibration is not currently planned and
+> the provisional reliability rule is not implemented. This document remains
+> evidence/reference material for any optional future calibration. No automatic
+> "IAAFT invalid" flags are implemented; IAAFT p-values are not used as
+> inferential thesis evidence.
+
 Prepared 2026-11-23 for the MF-DFA thesis app. Companion documents:
 
 - `docs/references/2026-11-21-iaaft-implementation-findings.md` — how IAAFT is
@@ -442,7 +448,8 @@ correlated, and it means the practical outcome is the limitations paragraph
 - **No quantitative power study** for our statistic (row 9 is illustrative).
 - The non-stationarity thresholds [7][9] come from other surrogate families
   and statistics; transferring them to IAAFT + width is an assumption that
-  should be stated as such in the thesis, or tested in the calibration study.
+  should be stated as such in the thesis, or tested if an optional calibration
+  study is ever undertaken.
 
 ---
 

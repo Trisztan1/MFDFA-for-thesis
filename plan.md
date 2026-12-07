@@ -1,5 +1,17 @@
 # Plan
 
+## Decisions
+
+- **2026-12-06 — IAAFT calibration deferred; not used inferentially.**
+  The thesis primary analysis is the robust MF-DFA width comparison. IAAFT
+  calibration will not be implemented now; Phase 0's limitation remains the
+  documented evidence. IAAFT p-values are excluded from the thesis inferential
+  claims and from the current results UI/CSV feature. The shuffle test is a
+  secondary check for temporal organisation beyond the value distribution, not
+  proof of nonlinearity. Calibration remains an optional future option if a
+  nonlinearity claim is later required; no calibration or IAAFT UI work is
+  active.
+
 ## Completed
 
 - **2026-12-02 — Pre-specified MF-DFA fit band.**
@@ -43,7 +55,7 @@
   Archived: `docs/completed-features/2026-11-22-feature-iaaft-surrogate-test-engine-validation.md`.
   Review: `docs/reviews/2026-11-21-iaaft-review.md` — algorithm and the
   byte-identical refactor confirmed; calibration gap documented (see the
-  planned calibration feature below).
+  deferred optional calibration below).
 - **2026-11-21 — Surrogate NaN guard (F3) + honest fit-end display (F1).**
   Archived: `docs/completed-features/2026-11-21-feature-surrogate-nan-guard-f3-honest-fit-end-display-f1.md`.
   Source: review findings F3/F1 in `docs/reviews/2026-11-21-engine-review.md`.
@@ -54,16 +66,24 @@
 - **2026-11-21 — Full MF-DFA math pipeline review (Sonnet 5.5).**
   Report: `docs/reviews/2026-11-21-engine-review.md`. Findings F1–F9.
 
-## Planned (accepted by owner, not yet specified)
+## Specified, awaiting approval
 
-- **MF-DFA results UI and CSV export** (next focus; separate feature, not yet
-  specified): define the exact displayed result values, output CSV schema,
-  band/parameter/seed provenance, download filenames, and tests for exported
-  values. Keep this separate from the IAAFT calibration/UI work below.
-- **IAAFT calibration for the thesis data** (source:
-  `docs/reviews/2026-11-21-iaaft-review.md`; owner decision 2026-11-22):
-  - **Goal:** determine whether the IAAFT test can be calibrated to be
-    reliable on the thesis data (gaze displacement series,
+- **MF-DFA results UI and CSV export** — specified in `feature.md`
+  (2026-12-06); awaiting explicit `/implement` approval. The specification
+  defines the displayed result values, summary and q-level CSV schemas,
+  band/parameter/seed provenance, download filenames, and export tests. It
+  excludes IAAFT; calibration is a deferred option below.
+
+## Deferred options (no implementation planned)
+
+- **IAAFT calibration for the thesis data** (optional future work; owner
+  decision 2026-12-06; source:
+  `docs/reviews/2026-11-21-iaaft-review.md`):
+  - **Status:** not implemented now and not required for the primary
+    robust-width group comparison. IAAFT p-values are not used as inferential
+    thesis evidence. The Phase 0 limitation remains the reference evidence.
+  - **Goal if revisited:** determine whether the IAAFT test can be calibrated
+    to be reliable on the thesis data (gaze displacement series,
     `docs/sample_data/`: 2 participants x 9 puzzles, N = 714-17,224,
     7.6-19.8 % zeros, longest constant run <= 3; provenance:
     `docs/references/data-processing.md`). **If it cannot be calibrated for
@@ -77,22 +97,29 @@
     several tail strengths — R >= 200 realizations, n=39 surrogates,
     binomial intervals, fixed seeds; assert only on the Gaussian fGn case,
     print the heavy-tailed rates (review suggestion 1).
-  - **Precondition met (Phase 0, 2026-11-23):** the instrument is
-    verified — the anti-conservatism on heavy-tailed data is a property of
-    the published algorithm, not a defect in our engine, so this feature
-    quantifies rather than debugs. Own measured numbers to build on:
-    lognormal rejection 70 % [54.6–81.9 %] (reviewer setup); Gaussian
-    sanity 5.5 % [3.1–9.6 %] at R=200, n=39; surrogate-null shortfall
-    1.3–2.4 sd_true across all three implementations. The honest
-    diagnostics landed in the engine-freeze feature; the unreliability
-    flag is decided here.
+  - **Power study (required if this option is revisited):** rejection rate
+    under pre-specified known-false nulls, such as binomial cascades and
+    other nonlinear alternatives, with fixed seeds and binomial intervals.
+    Phase 0 measured over-rejection only; a calibrated test also needs
+    demonstrated power. A test that over-rejects under the null but cannot
+    detect the target alternative is not usable.
+  - **Phase 0 evidence (2026-11-23):** the instrument is verified — the
+    anti-conservatism on heavy-tailed data is a property of the published
+    algorithm, not a defect in our engine, so a future option would quantify
+    rather than debug it. Own measured numbers to build on: lognormal
+    rejection 70 % [54.6–81.9 %] (reviewer setup); Gaussian sanity 5.5 %
+    [3.1–9.6 %] at R=200, n=39; surrogate-null shortfall 1.3–2.4 sd_true
+    across all three implementations. The honest diagnostics landed in the
+    engine-freeze feature; no unreliability flag is currently implemented.
   - **Fidelity on the real sample data:** per-series relative spectral error,
     stop reason, and whether the observed width sits inside the surrogate
     null cloud; characterize tail heaviness. This answers "is it usable on
     *my* data", which synthetic nulls alone cannot (review section 5).
-  - **Decision rule (fixed in the spec):** usable if the Gaussian fGn case is
-    calibrated and the data-like heavy-tailed false-alarm rate stays bounded
-    (about <= 10 %); otherwise the limitations route.
+  - **Decision rule (if the option is pursued):** usable only if the Gaussian
+    fGn case is calibrated, the data-like heavy-tailed false-alarm rate stays
+    bounded (about <= 10 %), and the power study demonstrates adequate
+    detection of the pre-specified alternatives; otherwise use the
+    limitations route.
   - **Interpretation rule (adopted 2026-11-23, pre-registered before any
     real-data IAAFT run).** Two parts, both fixed in the spec:
     - **A — class-level rule.** Gaze displacement series are heavy-tailed
@@ -102,7 +129,7 @@
       reported for transparency and for the methods/appendix, not used to
       gate individual trials. The ceiling of the thesis claim is therefore
       "temporal organisation beyond the value distribution" (shuffle level)
-      unless the calibration study finds a usable sub-condition.
+      unless an optional future calibration finds a usable sub-condition.
     - **C — p-value rule.** Report `k` (number of surrogates at least as
       extreme as the observed width) alongside `p`. With n=19, "significant
       at 5 %" means exactly `k = 0` (the observed width beats all
@@ -112,10 +139,10 @@
       (bad-class miss ~30 %, plus the Räth power caveat) — both directions
       are compromised, so the p-value stops being the quantity of interest
       on flagged series.
-    - The calibration study may strengthen this rule (turn anchors into
-      calibrated thresholds); it cannot weaken it.
-  - **Reliability panel — Tier 1–3 (adopted 2026-11-23; to be specified
-    with this feature).** Source and numbers:
+    - An optional future calibration may strengthen this rule (turn anchors
+      into calibrated thresholds); it cannot weaken it.
+  - **Reliability panel — Tier 1–3 (adopted 2026-11-23; only if this optional
+    calibration is pursued).** Source and numbers:
     `docs/references/2026-11-23-iaaft-limitations-and-reliability-thresholds.md`
     (§3 table; anchors in §2.1 and §3).
     - **Tier 1 — upload-time battery** (IAAFT-independent, cheap): N, zero
@@ -141,17 +168,18 @@
     (fit a linear model, rescale to the data distribution, build the null
     from fresh realizations) as a second null — review suggestion 4; needs
     supervisor input before building.
-- **IAAFT surrogate test — UI integration** (deferred until the calibration
-  feature is resolved): radio selector `Keveres (shuffle) / IAAFT` (default
-  shuffle), method-aware explanation text (fixes the hardcoded "100-szor"),
-  unified results table + `(k, n)` + alpha=0.05 verdict line. Must state the
-  null as "linear Gaussian process, rescaled" (not "no cascade"), show the
-  surrogate null distribution (mean/sd/interval) next to the observed width,
-  and surface the Tier 1–3 reliability panel and the A+C interpretation rule
-  from the calibration feature (Tier 1 is IAAFT-independent and can ship
-  before the selector; Tier 2 activates with the IAAFT run). Load the
-  `developing-with-streamlit` skill (see AGENTS.md). CSV export is tracked
-  separately in the planned results UI/export item above.
+- **IAAFT surrogate test — UI integration** (optional, only after calibration
+  passes; no implementation planned): radio selector
+  `Keveres (shuffle) / IAAFT` (default shuffle), method-aware explanation text
+  (fixes the hardcoded "100-szor"), unified results table + `(k, n)` +
+  alpha=0.05 verdict line. Must state the null as "linear Gaussian process,
+  rescaled" (not "no cascade"), show the surrogate null distribution
+  (mean/sd/interval) next to the observed width, and surface the Tier 1–3
+  reliability panel and the A+C interpretation rule from the calibration
+  option (Tier 1 is IAAFT-independent; Tier 2 activates with the IAAFT run).
+  Load the `developing-with-streamlit` skill (see AGENTS.md). CSV export is
+  part of the specified results UI/export feature above, not this deferred
+  option.
 
 ## Upstream (gaze_processor project — separate repository)
 

@@ -109,9 +109,17 @@ explicitly in the methods section.
 The p-value formula (1 + k)/(n + 1) is verified correct. But a plain shuffle
 destroys linear correlation together with nonlinear structure, so
 "significant" means "the width is not explained by the value distribution
-alone" — not "caused by a nonlinear cascade." An IAAFT (phase-randomised)
-surrogate test is planned to separate the two. Until then, word the
-conclusion carefully.
+alone" — not "caused by a nonlinear cascade."
+
+An IAAFT (phase-randomised) surrogate test exists in the engine and validation
+harness, but it is not calibrated for the heavy-tailed gaze series and is not
+wired into the app. Phase 0 found severe over-rejection under a true null on
+the heavy-tailed test class; the same shift appeared in an independent
+implementation of the published algorithm. IAAFT p-values are therefore not
+used as inferential evidence in this thesis. Calibration remains an optional
+future option, not a current roadmap commitment; any future use would require
+both size and power evidence. The shuffle test remains a secondary check for
+temporal organisation beyond the value distribution, not proof of nonlinearity.
 
 ## Validation status
 
