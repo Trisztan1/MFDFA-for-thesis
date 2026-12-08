@@ -13,6 +13,13 @@ GROUP_LABELS = ("amateur", "advanced", "master")
 _PARTICIPANT_RE = re.compile(r"v\.sz\._[1-9][0-9]*$")
 _PUZZLE_RE = re.compile(r"[1-9][0-9]*$")
 
+SHUFFLE_STATE_KEY = "mfdfa_shuffle_summary"
+SHUFFLE_NOTICE_KEY = "mfdfa_shuffle_notice"
+SHUFFLE_STALE_NOTICE = (
+    "A korábbi surrogate eredmény a beállítások változása miatt "
+    "érvénytelenítve lett."
+)
+
 
 def validate_participant_id(value: Any) -> str:
     text = str(value).strip()
@@ -94,6 +101,33 @@ def metadata_inputs() -> dict[str, Any]:
         "signal_type": "upload",
         "metadata_valid": True,
     }
+
+
+def initialize_shuffle_state() -> None:
+    """Initialize persistent shuffle state without clearing existing results."""
+    st.session_state.setdefault(SHUFFLE_STATE_KEY, None)
+    st.session_state.setdefault(SHUFFLE_NOTICE_KEY, None)
+
+
+def get_shuffle_summary() -> dict[str, Any] | None:
+    value = st.session_state.get(SHUFFLE_STATE_KEY)
+    return value if isinstance(value, dict) else None
+
+
+def set_shuffle_summary(summary: dict[str, Any]) -> None:
+    st.session_state[SHUFFLE_STATE_KEY] = summary
+    st.session_state[SHUFFLE_NOTICE_KEY] = None
+
+
+def clear_shuffle_summary(notice: str | None = None) -> None:
+    st.session_state[SHUFFLE_STATE_KEY] = None
+    st.session_state[SHUFFLE_NOTICE_KEY] = notice
+
+
+def pop_shuffle_notice() -> str | None:
+    notice = st.session_state.get(SHUFFLE_NOTICE_KEY)
+    st.session_state[SHUFFLE_NOTICE_KEY] = None
+    return notice if isinstance(notice, str) else None
 
 
 def nan_if_missing(value: Any) -> Any:
@@ -226,6 +260,201 @@ def _render_cascade_reference(result: dict[str, Any]) -> None:
             "Nyers Δα": "—",
             "Robusztus hiba": f"{_fmt(reference['relative_error_robust_asymptotic_pct'], 1)}%",
             "Nyers hiba": f"{_fmt(reference['relative_error_raw_asymptotic_pct'], 1)}%",
+        },
+    ])
+
+
+def _shuffle_status_label(status: str) -> str:
+    return {
+        "success": "sikeres",
+        "failed": "sikertelen",
+        "not_run": "nem futott",
+    }.get(status, status)
+
+
+def _shuffle_band_text(result: dict[str, Any]) -> str:
+    band = result.get("shuffle_active_band")
+    if isinstance(band, dict):
+        return _band_text(band)
+    return "—"
+
+
+def _shuffle_band_match_text(value: Any) -> str:
+    if value is True:
+        return "igen"
+    if value is False:
+        return "nem"
+    return "—"
+
+
+def render_shuffle_panel(result: dict[str, Any]) -> None:
+    """Render the detailed shuffle summary for the current upload result."""
+    status = result.get("shuffle_status")
+    if status not in ("not_run", "success", "failed"):
+        return
+
+    st.markdown("**Surrogate (shuffle) teszt**")
+    method_text = (
+        "Keverés (shuffle)"
+        if result.get("shuffle_method") == "shuffle"
+        else str(result.get("shuffle_method") or "—")
+    )
+    status_text = _shuffle_status_label(status)
+
+    if status == "success":
+        n_valid = result.get("shuffle_n_valid")
+        n_text = f"{n_valid}" if n_valid is not None else "—"
+        st.caption(
+            f"A teszt {n_text} érvényes surrogate mintával futott; "
+            "a p-érték a (1 + k)/(n + 1) rangképletből számolódik."
+        )
+        metric_columns = st.columns(4)
+        metric_columns[0].metric(
+            "Megfigyelt robusztus Δα",
+            _fmt(result.get("shuffle_observed_delta_alpha_robust")),
+        )
+        metric_columns[1].metric(
+            "Null átlag",
+            _fmt(result.get("shuffle_mean")),
+        )
+        metric_columns[2].metric(
+            "Extrém esetek (k)",
+            str(result.get("shuffle_k")) if result.get("shuffle_k") is not None else "—",
+        )
+        metric_columns[3].metric(
+            "p-érték",
+            _fmt(result.get("shuffle_p_value")),
+        )
+        st.table([
+            {"Mennyiség": "Módszer", "Érték": method_text},
+            {"Mennyiség": "Állapot", "Érték": status_text},
+            {
+                "Mennyiség": "Kért / érvényes surrogate",
+                "Érték": (
+                    f"{result.get('shuffle_n_requested')} / "
+                    f"{result.get('shuffle_n_valid')}"
+                ),
+            },
+            {
+                "Mennyiség": "Seed",
+                "Érték": (
+                    str(result.get("shuffle_seed"))
+                    if result.get("shuffle_seed") is not None else "—"
+                ),
+            },
+            {"Mennyiség": "Null medián", "Érték": _fmt(result.get("shuffle_median"))},
+            {
+                "Mennyiség": "Null szórás (népesség, ddof=0)",
+                "Érték": _fmt(result.get("shuffle_std")),
+            },
+            {"Mennyiség": "Null minimum", "Érték": _fmt(result.get("shuffle_min"))},
+            {"Mennyiség": "Null maximum", "Érték": _fmt(result.get("shuffle_max"))},
+            {
+                "Mennyiség": "2,5. percentilis",
+                "Érték": _fmt(result.get("shuffle_percentile_2_5")),
+            },
+            {
+                "Mennyiség": "97,5. percentilis",
+                "Érték": _fmt(result.get("shuffle_percentile_97_5")),
+            },
+            {
+                "Mennyiség": "k / n",
+                "Érték": (
+                    f"{result.get('shuffle_k')} / {result.get('shuffle_n_valid')}"
+                    if result.get("shuffle_k") is not None
+                    and result.get("shuffle_n_valid") is not None else "—"
+                ),
+            },
+            {"Mennyiség": "Aktív sáv", "Érték": _shuffle_band_text(result)},
+            {
+                "Mennyiség": "Sáv egyezése a megfigyelt eredménnyel",
+                "Érték": _shuffle_band_match_text(
+                    result.get("shuffle_band_matches_observed")
+                ),
+            },
+        ])
+        st.caption(
+            "A 2,5–97,5%-os tartomány surrogate referencia intervallum, "
+            "nem konfidenciaintervallum."
+        )
+        st.caption(
+            "A teszt csak arra utal, hogy a spektrumszélesség nem "
+            "magyarázható pusztán az értékek eloszlásával; nem bizonyít "
+            "nemlineáris kaszkádot és nem csoportkülönbséget."
+        )
+        if result.get("analysis_status") == "manual_exploratory":
+            st.info("A surrogate eredmény kézi (exploratory) sávon készült.")
+        return
+
+    if status == "failed":
+        st.warning("A surrogate teszt sikertelen volt.")
+        failure_message = result.get("shuffle_failure_message")
+        if failure_message:
+            st.write(f"Ok: {failure_message}")
+        failure_reason = result.get("shuffle_failure_reason")
+        if failure_reason:
+            st.caption(f"Hibakód: {failure_reason}")
+        st.table([
+            {"Mennyiség": "Módszer", "Érték": method_text},
+            {"Mennyiség": "Állapot", "Érték": status_text},
+            {
+                "Mennyiség": "Kért surrogate",
+                "Érték": (
+                    str(result.get("shuffle_n_requested"))
+                    if result.get("shuffle_n_requested") is not None else "—"
+                ),
+            },
+            {
+                "Mennyiség": "Érvényes surrogate",
+                "Érték": (
+                    str(result.get("shuffle_n_valid"))
+                    if result.get("shuffle_n_valid") is not None else "—"
+                ),
+            },
+            {
+                "Mennyiség": "Seed",
+                "Érték": (
+                    str(result.get("shuffle_seed"))
+                    if result.get("shuffle_seed") is not None else "—"
+                ),
+            },
+            {
+                "Mennyiség": "Megfigyelt robusztus Δα",
+                "Érték": _fmt(result.get("shuffle_observed_delta_alpha_robust")),
+            },
+            {"Mennyiség": "Aktív sáv", "Érték": _shuffle_band_text(result)},
+            {
+                "Mennyiség": "Sáv egyezése a megfigyelt eredménnyel",
+                "Érték": _shuffle_band_match_text(
+                    result.get("shuffle_band_matches_observed")
+                ),
+            },
+        ])
+        st.caption(
+            "Sikertelen futás esetén a numerikus tesztmezők üresek."
+        )
+        return
+
+    st.info("A surrogate teszt még nem futott ezen az elemzésen.")
+    st.table([
+        {"Mennyiség": "Módszer", "Érték": method_text},
+        {"Mennyiség": "Állapot", "Érték": status_text},
+        {"Mennyiség": "Megfigyelt robusztus Δα", "Érték": "—"},
+        {"Mennyiség": "Kért surrogate", "Érték": "—"},
+        {"Mennyiség": "Érvényes surrogate", "Érték": "—"},
+        {"Mennyiség": "Seed", "Érték": "—"},
+        {"Mennyiség": "Null átlag", "Érték": "—"},
+        {"Mennyiség": "Null medián", "Érték": "—"},
+        {"Mennyiség": "Null szórás (népesség, ddof=0)", "Érték": "—"},
+        {"Mennyiség": "Null minimum", "Érték": "—"},
+        {"Mennyiség": "Null maximum", "Érték": "—"},
+        {"Mennyiség": "2,5. percentilis", "Érték": "—"},
+        {"Mennyiség": "97,5. percentilis", "Érték": "—"},
+        {"Mennyiség": "k / n", "Érték": "—"},
+        {"Mennyiség": "Aktív sáv", "Érték": "—"},
+        {
+            "Mennyiség": "Sáv egyezése a megfigyelt eredménnyel",
+            "Érték": "—",
         },
     ])
 

@@ -195,6 +195,10 @@ def _surrogate_widths(signal, n_surrogates, robust_width, mfdfa_parameters,
     ``generate(signal, rng)`` must return ``(candidate, aux)``; ``aux`` is
     carried through for accepted candidates (None when unused) — this is how
     IAAFT convergence diagnostics travel without changing the loop itself.
+
+    Returns the legacy statistics plus an additive details dict with ``k``,
+    requested/valid counts, and the null-width minimum/maximum. The details
+    are reporting-only; the random draws, widths, and p-value are unchanged.
     """
     q_width_max = 4
     positive_q_only = False
@@ -253,21 +257,57 @@ def _surrogate_widths(signal, n_surrogates, robust_width, mfdfa_parameters,
     surrogate_median = np.median(surrogate_widths)
     surrogate_std = np.std(surrogate_widths)
     lower, upper = np.percentile(surrogate_widths, [2.5, 97.5])
-    p_value = ((1 + np.sum(surrogate_widths >= robust_width)) / (len(surrogate_widths) + 1))
+    extreme_count = np.sum(surrogate_widths >= robust_width)
+    p_value = ((1 + extreme_count) / (len(surrogate_widths) + 1))
+    details = {
+        "k": int(extreme_count),
+        "n_requested": int(n_surrogates),
+        "n_valid": int(len(surrogate_widths)),
+        "minimum": float(np.min(surrogate_widths)),
+        "maximum": float(np.max(surrogate_widths)),
+    }
 
-    return surrogate_mean, surrogate_median, surrogate_std, lower, upper, p_value, accepted_aux
+    return (
+        surrogate_mean, surrogate_median, surrogate_std,
+        lower, upper, p_value, accepted_aux, details,
+    )
+
+
+def _shuffle_generate(sig, rng):
+    return rng.permutation(sig), None
 
 
 # this is to check whether you get a real multifractality or not
 def shuffled_surrogate_test(signal, n_surrogates, robust_width, mfdfa_parameters, fit_start, fit_end, seed=None):
-    def generate(sig, rng):
-        return rng.permutation(sig), None
-
     result = _surrogate_widths(
         signal, n_surrogates, robust_width, mfdfa_parameters,
-        fit_start, fit_end, generate, seed=seed,
+        fit_start, fit_end, _shuffle_generate, seed=seed,
     )
     return result[:6]
+
+
+def shuffled_surrogate_test_details(signal, n_surrogates, robust_width, mfdfa_parameters, fit_start, fit_end, seed=None):
+    """Shuffle test with the legacy statistics plus detailed null summaries.
+
+    The permutation draw and MF-DFA loop are identical to
+    ``shuffled_surrogate_test``. ``std`` is the population standard deviation
+    (``np.std``, ddof=0); ``lower``/``upper`` are the 2.5/97.5 percentiles.
+    """
+    (
+        mean, median, std, lower, upper, p_value, _accepted_aux, details,
+    ) = _surrogate_widths(
+        signal, n_surrogates, robust_width, mfdfa_parameters,
+        fit_start, fit_end, _shuffle_generate, seed=seed,
+    )
+    return {
+        "mean": mean,
+        "median": median,
+        "std": std,
+        "lower": lower,
+        "upper": upper,
+        "p_value": p_value,
+        **details,
+    }
 
 
 def _iaaft_generate(signal, rng, max_iter, tol):
@@ -369,7 +409,7 @@ def iaaft_surrogate_test(signal, n_surrogates, robust_width, mfdfa_parameters, f
         signal, n_surrogates, robust_width, mfdfa_parameters,
         fit_start, fit_end, generate, seed=seed,
     )
-    mean, median, std, lower, upper, p_value, accepted = result
+    mean, median, std, lower, upper, p_value, accepted, _details = result
 
     iterations = np.asarray([a[0] for a in accepted], dtype=float)
     rel_errors = np.asarray([a[1] for a in accepted], dtype=float)

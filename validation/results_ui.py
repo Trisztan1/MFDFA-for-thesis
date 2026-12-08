@@ -40,7 +40,8 @@ def fake_run_mfdfa(y, lag_start, lag_stop, lag_num, q_start, q_stop, q_num,
 def run_app(n=714, generated=False, manual=False,
             sensitivity_unavailable=False, damage=False,
             empty_robust=False, manual_primary_equal=False,
-            trigger_surrogate=False):
+            trigger_surrogate=False, n_surrogates=20,
+            rerun_after_surrogate=False, change_after_surrogate=None):
     seen = {"assembled": [], "rendered": []}
     original_run = engine.run_mfdfa
     original_assemble = rr.assemble_mfdfa_result
@@ -98,7 +99,19 @@ def run_app(n=714, generated=False, manual=False,
                         break
                 at.run()
         if trigger_surrogate:
+            for element in at.number_input:
+                if element.label == "n_surrogates":
+                    element.set_value(n_surrogates)
+                    break
+            else:
+                raise AssertionError("n_surrogates widget not found")
+            at.run()
             at.session_state["surrogate_test_run"] = True
+            at.run()
+        if rerun_after_surrogate:
+            at.run()
+        if change_after_surrogate is not None:
+            change_after_surrogate(at)
             at.run()
     finally:
         engine.run_mfdfa = original_run
@@ -110,6 +123,14 @@ def run_app(n=714, generated=False, manual=False,
 
 def subheaders(at):
     return [element.value for element in at.subheader]
+
+
+def text_values(at):
+    values = []
+    for name in ("markdown", "caption", "info", "warning", "success", "error"):
+        values.extend(str(element.value) for element in getattr(at, name, []))
+    values.extend(str(table.value) for table in at.table)
+    return values
 
 
 def raises(fn) -> bool:
@@ -194,6 +215,9 @@ def main() -> None:
     c.ok("AppTest upload: robust metric comes from the shared result",
          at.metric[0].value == f"{rendered['delta_alpha_robust']:.4f}",
          f"metric={at.metric[0].value}, result={rendered['delta_alpha_robust']}")
+    c.ok("AppTest upload: shuffle panel starts in the not-run state",
+         rendered["shuffle_status"] == "not_run"
+         and any("még nem futott" in text for text in text_values(at)))
 
     # --- Manual band remains visibly exploratory ---
     at, seen = run_app(manual=True)
@@ -239,6 +263,71 @@ def main() -> None:
          any("érzékenységi sáv nem érhető el" in element.value
              for element in at.info))
 
+    # --- Shuffle success, persistence, and stale invalidation ---
+    at, seen = run_app(
+        trigger_surrogate=True, n_surrogates=20,
+        rerun_after_surrogate=True,
+    )
+    rendered = seen["rendered"][-1]
+    c.ok("AppTest shuffle success: counts and status persist across a rerun",
+         len(at.exception) == 0
+         and rendered["shuffle_status"] == "success"
+         and rendered["shuffle_n_requested"] == 20
+         and rendered["shuffle_n_valid"] == 20
+         and rendered["shuffle_k"] is not None
+         and rendered["shuffle_p_value"] is not None
+         and rendered["shuffle_band_matches_observed"] is True
+         and rendered["shuffle_active_band"] == rendered["active_band"],
+         f"status={rendered.get('shuffle_status')}")
+    c.ok("AppTest shuffle success: null summary fields are finite and ordered",
+         all(rendered.get(field) is not None for field in (
+             "shuffle_mean", "shuffle_median", "shuffle_std",
+             "shuffle_min", "shuffle_max",
+             "shuffle_percentile_2_5", "shuffle_percentile_97_5",
+         ))
+         and rendered["shuffle_min"] <= rendered["shuffle_max"])
+    c.ok("AppTest shuffle success: panel shows k/n and the reference interval",
+         any("Keverés (shuffle)" in text for text in text_values(at))
+         and any("2,5–97,5%" in text for text in text_values(at))
+         and any("k / n" in text for text in text_values(at)))
+    c.ok("AppTest shuffle success: legacy hardcoded 100-run text is absent",
+         not any("100-szor" in text for text in text_values(at)))
+
+    def change_seed(app):
+        for element in app.number_input:
+            if element.label == "surrogate_seed":
+                element.set_value(1)
+                return
+        raise AssertionError("surrogate_seed widget not found")
+
+    at, seen = run_app(
+        trigger_surrogate=True, n_surrogates=20,
+        change_after_surrogate=change_seed,
+    )
+    rendered = seen["rendered"][-1]
+    c.ok("AppTest shuffle stale: changed seed invalidates the stored result",
+         rendered["shuffle_status"] == "not_run"
+         and rendered["shuffle_n_valid"] is None
+         and any("érvénytelenítve" in text for text in text_values(at)),
+         f"status={rendered.get('shuffle_status')}")
+
+    at, seen = run_app(
+        manual=True, trigger_surrogate=True, n_surrogates=20,
+    )
+    rendered = seen["rendered"][-1]
+    c.ok("AppTest shuffle manual: success remains visibly exploratory",
+         rendered["shuffle_status"] == "success"
+         and rendered["analysis_status"] == "manual_exploratory"
+         and any("kézi (exploratory) sávon" in text
+                 for text in text_values(at)))
+
+    at, seen = run_app(n=200, trigger_surrogate=True, n_surrogates=20)
+    c.ok("AppTest shuffle invalid band: trigger stays not_run and warns",
+         seen["rendered"] == []
+         and any("nem fut ezen az illesztési sávon" in element.value
+                 for element in at.warning)
+         and at.session_state["mfdfa_shuffle_summary"] is None)
+
     # --- Invalid fit and failed prescribed band: no fitted result panel ---
     at, seen = run_app(damage=True)
     c.ok("AppTest invalid fit: no fitted result panel or spectrum summary",
@@ -266,6 +355,7 @@ def main() -> None:
          and at.metric[0].value == "—",
          f"metric={at.metric[0].value}")
     at, seen = run_app(empty_robust=True, trigger_surrogate=True)
+    rendered = seen["rendered"][-1]
     c.ok("AppTest empty robust mask: surrogate uses existing non-finite warning",
          len(at.exception) == 0
          and any(
@@ -273,6 +363,15 @@ def main() -> None:
              for element in at.warning
          ),
          str(at.exception))
+    c.ok("AppTest empty robust mask: failed shuffle keeps counts/fields empty",
+         rendered["shuffle_status"] == "failed"
+         and rendered["shuffle_n_requested"] == 20
+         and rendered["shuffle_n_valid"] is None
+         and rendered["shuffle_failure_reason"] == "invalid_observed_width"
+         and rendered["shuffle_mean"] is None
+         and rendered["shuffle_p_value"] is None)
+    c.ok("AppTest empty robust mask: failure reason is visible",
+         any("sikertelen" in text for text in text_values(at)))
 
     # --- Cascade: primary panel and theoretical reference remain available ---
     at, seen = run_app(generated=True)
@@ -286,6 +385,10 @@ def main() -> None:
     c.ok("AppTest cascade: theoretical reference section is visible",
          any("Binomiális kaszkád — elméleti referencia" in element.value
              for element in at.markdown))
+    c.ok("AppTest cascade: upload-only shuffle panel is not rendered",
+         rendered["shuffle_status"] == "not_run"
+         and not any("Surrogate (shuffle) teszt" in text
+                     for text in text_values(at)))
 
     c.finish()
 

@@ -19,6 +19,29 @@ BAND_RULE_VERSION = "2026-12-02"
 PRESCRIBED_BAND_MODE = "Előírt sáv"
 MANUAL_BAND_MODE = "Kézi sáv"
 
+SHUFFLE_METHOD = "shuffle"
+SHUFFLE_NOT_RUN = "not_run"
+SHUFFLE_SUCCESS = "success"
+SHUFFLE_FAILED = "failed"
+
+SHUFFLE_INVALID_OBSERVED_WIDTH = "invalid_observed_width"
+SHUFFLE_INSUFFICIENT_VALID = "insufficient_valid_surrogates"
+SHUFFLE_VALUE_ERROR = "value_error"
+
+_SHUFFLE_BINDING_KEYS = (
+    "method",
+    "signal_sha256",
+    "config_hash",
+    "fit_start_index",
+    "fit_end_index_exclusive",
+    "n_surrogates",
+    "seed",
+    "robust_q_width_max",
+    "robust_positive_q_only",
+    "robust_f_floor",
+    "band_rule_version",
+)
+
 _METRIC_FIELDS = (
     "delta_alpha_robust",
     "alpha_min_robust",
@@ -59,6 +82,152 @@ def _finite_float(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return number if np.isfinite(number) else None
+
+
+def analysis_signal_sha256(signal: Any) -> str:
+    """Hash the numeric analysis signal, not the original source file."""
+    arr = np.ascontiguousarray(np.asarray(signal, dtype="<f8"))
+    return hashlib.sha256(arr.tobytes()).hexdigest()
+
+
+def empty_shuffle_summary() -> dict[str, Any]:
+    """Return the explicit not-run shuffle state with empty numeric fields."""
+    return {
+        "shuffle_method": SHUFFLE_METHOD,
+        "shuffle_status": SHUFFLE_NOT_RUN,
+        "shuffle_failure_reason": None,
+        "shuffle_failure_message": None,
+        "shuffle_observed_delta_alpha_robust": None,
+        "shuffle_n_requested": None,
+        "shuffle_n_valid": None,
+        "shuffle_seed": None,
+        "shuffle_mean": None,
+        "shuffle_median": None,
+        "shuffle_std": None,
+        "shuffle_min": None,
+        "shuffle_max": None,
+        "shuffle_percentile_2_5": None,
+        "shuffle_percentile_97_5": None,
+        "shuffle_k": None,
+        "shuffle_p_value": None,
+        "shuffle_k_over_n": None,
+        "shuffle_active_band": None,
+        "shuffle_band_matches_observed": None,
+        "shuffle_binding": None,
+    }
+
+
+def shuffle_binding(
+    result: dict[str, Any],
+    signal: Any,
+    n_surrogates: int,
+    seed: int | None,
+) -> dict[str, Any]:
+    """Bind a shuffle summary to the signal, active band, and parameters."""
+    config = result["config"]
+    band = result["active_band"]
+    return {
+        "method": SHUFFLE_METHOD,
+        "signal_sha256": analysis_signal_sha256(signal),
+        "config_hash": str(config["config_hash"]),
+        "fit_start_index": int(band["fit_start_index"]),
+        "fit_end_index_exclusive": int(band["fit_end_index_exclusive"]),
+        "n_surrogates": int(n_surrogates),
+        "seed": None if seed is None else int(seed),
+        "robust_q_width_max": float(config["robust_q_width_max"]),
+        "robust_positive_q_only": bool(config["robust_positive_q_only"]),
+        "robust_f_floor": float(config["robust_f_floor"]),
+        "band_rule_version": str(config["band_rule_version"]),
+    }
+
+
+def shuffle_summary_matches(
+    summary: dict[str, Any], binding: dict[str, Any]
+) -> bool:
+    """Whether a stored summary belongs to the current analysis binding."""
+    stored = summary.get("shuffle_binding")
+    if not isinstance(stored, dict):
+        return False
+    return all(stored.get(key) == binding.get(key)
+               for key in _SHUFFLE_BINDING_KEYS)
+
+
+def build_shuffle_summary(
+    details: dict[str, Any],
+    result: dict[str, Any],
+    binding: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a successful shuffle summary from engine details."""
+    summary = empty_shuffle_summary()
+    summary.update({
+        "shuffle_method": binding["method"],
+        "shuffle_status": SHUFFLE_SUCCESS,
+        "shuffle_observed_delta_alpha_robust": _finite_float(
+            result["delta_alpha_robust"]
+        ),
+        "shuffle_n_requested": int(details["n_requested"]),
+        "shuffle_n_valid": int(details["n_valid"]),
+        "shuffle_seed": binding["seed"],
+        "shuffle_mean": _finite_float(details["mean"]),
+        "shuffle_median": _finite_float(details["median"]),
+        "shuffle_std": _finite_float(details["std"]),
+        "shuffle_min": _finite_float(details["minimum"]),
+        "shuffle_max": _finite_float(details["maximum"]),
+        "shuffle_percentile_2_5": _finite_float(details["lower"]),
+        "shuffle_percentile_97_5": _finite_float(details["upper"]),
+        "shuffle_k": int(details["k"]),
+        "shuffle_p_value": _finite_float(details["p_value"]),
+        "shuffle_k_over_n": (
+            float(details["k"]) / int(details["n_valid"])
+            if int(details["n_valid"]) > 0 else None
+        ),
+        "shuffle_active_band": dict(result["active_band"]),
+        "shuffle_band_matches_observed": True,
+        "shuffle_binding": dict(binding),
+    })
+    return summary
+
+
+def _classify_shuffle_failure(message: str) -> str:
+    if "nem véges" in message:
+        return SHUFFLE_INVALID_OBSERVED_WIDTH
+    if "Nem sikerült elegendő érvényes surrogate" in message:
+        return SHUFFLE_INSUFFICIENT_VALID
+    return SHUFFLE_VALUE_ERROR
+
+
+def failed_shuffle_summary(
+    result: dict[str, Any],
+    binding: dict[str, Any],
+    error: ValueError,
+) -> dict[str, Any]:
+    """Build a failed shuffle summary, keeping numeric test fields empty."""
+    summary = empty_shuffle_summary()
+    summary.update({
+        "shuffle_method": binding["method"],
+        "shuffle_status": SHUFFLE_FAILED,
+        "shuffle_failure_reason": _classify_shuffle_failure(str(error)),
+        "shuffle_failure_message": str(error),
+        "shuffle_observed_delta_alpha_robust": _finite_float(
+            result["delta_alpha_robust"]
+        ),
+        "shuffle_n_requested": int(binding["n_surrogates"]),
+        "shuffle_n_valid": None,
+        "shuffle_seed": binding["seed"],
+        "shuffle_active_band": dict(result["active_band"]),
+        "shuffle_band_matches_observed": True,
+        "shuffle_binding": dict(binding),
+    })
+    return summary
+
+
+def with_shuffle_summary(
+    result: dict[str, Any], summary: dict[str, Any]
+) -> dict[str, Any]:
+    """Return a result with flat ``shuffle_``-prefixed fields attached."""
+    enriched = dict(result)
+    enriched.update(summary)
+    return enriched
 
 
 def _const_run_lengths(arr: np.ndarray) -> tuple[int, int]:

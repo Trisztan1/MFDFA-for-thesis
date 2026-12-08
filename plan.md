@@ -66,13 +66,28 @@
 - **2026-11-21 — Full MF-DFA math pipeline review (Sonnet 5.5).**
   Report: `docs/reviews/2026-11-21-engine-review.md`. Findings F1–F9.
 
-## Specified, awaiting approval
+## In progress
 
-- **MF-DFA results UI and CSV export** — specified in `feature.md`
-  (2026-12-06); awaiting explicit `/implement` approval. The specification
-  defines the displayed result values, summary and q-level CSV schemas,
+- **MF-DFA results UI and CSV export** — implementation in progress;
+  specified in `feature.md` (2026-12-06). Sub-features 1–3 were accepted
+  (2026-12-08); Sub-feature 4 is next and requires its own explicit
+  `/implement` approval; Sub-feature 5 remains open. The specification defines
+  the displayed result values, summary and q-level CSV schemas,
   band/parameter/seed provenance, download filenames, and export tests. It
   excludes IAAFT; calibration is a deferred option below.
+  - Reviews: `docs/reviews/2026-12-07-mfdfa-result-model.md`,
+    `docs/reviews/2026-12-07-mfdfa-result-model-followup.md`,
+    `docs/reviews/2026-12-08-mfdfa-results-ui.md`,
+    `docs/reviews/2026-12-08-mfdfa-results-ui-followup.md`,
+    `docs/reviews/2026-12-08-shuffle-results-lifecycle.md`.
+  - Verification: 37 result-model checks and 25 UI checks passed for
+    Sub-features 1–2; relevant numerical and unstubbed AppTest checks passed;
+    typecheck remained at the 19-error baseline. Sub-feature 3 verification:
+    `validation/shuffle_results.py` 17 checks and `validation/results_ui.py`
+    36 checks passed; seeded shuffle/IAAFT pins unchanged; all 15 feasible
+    validation scripts passed. `validation/iaaft_phase0.py` was not run
+    because its external oracle fixtures are absent (owner-approved waiver).
+    Sub-features 4–5 remain open; the overall feature is not complete.
 
 ## Deferred options (no implementation planned)
 

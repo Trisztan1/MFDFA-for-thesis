@@ -18,6 +18,8 @@ def main():
         layout="wide"
     )
 
+    rui.initialize_shuffle_state()
+
     st.title("It tudod megnézni az adatod ***Multifraktál*** jellegét")
 
     with st.sidebar:
@@ -55,6 +57,7 @@ def main():
         )
         result["signal_type"] = "cascade"
         result = rr.with_cascade_reference(result, p, q_list)
+        result.update(rr.empty_shuffle_summary())
         display = pl.mf_band_display_state(
             band_rule, fit_start, fit_end, result["fit_valid"]
         )
@@ -158,6 +161,16 @@ def main():
                 )
                 hq, r2, tau, alpha, f_alpha = rui.active_fit_arrays(result)
                 n_surrogates, seed_surrogate = pl.surrogate_parameters()
+                binding = rr.shuffle_binding(
+                    result, signal, n_surrogates, seed_surrogate
+                )
+                shuffle_summary = rui.get_shuffle_summary()
+                if (
+                    shuffle_summary is not None
+                    and not rr.shuffle_summary_matches(shuffle_summary, binding)
+                ):
+                    rui.clear_shuffle_summary(rui.SHUFFLE_STALE_NOTICE)
+                    shuffle_summary = None
                 pl.run_surrogate_test()
                 pl.sidebar_displaying_time_series_length(N)
 
@@ -185,23 +198,42 @@ def main():
                         st.session_state.surrogate_test_run = False
                         with st.spinner("In progress..."):
                             try:
-                                surrogate_results = mfdfa_engine.shuffled_surrogate_test(
-                                    signal, n_surrogates, rui.nan_if_missing(result["delta_alpha_robust"]), mfdfa_parameters, fit_start, fit_end, seed_surrogate
-                                    )
+                                details = mfdfa_engine.shuffled_surrogate_test_details(
+                                    signal,
+                                    n_surrogates,
+                                    rui.nan_if_missing(result["delta_alpha_robust"]),
+                                    mfdfa_parameters,
+                                    fit_start,
+                                    fit_end,
+                                    seed_surrogate,
+                                )
                             except ValueError as e:
                                 st.warning(str(e))
-                                surrogate_results = None
-                    else:
-                        surrogate_results = None
+                                shuffle_summary = rr.failed_shuffle_summary(
+                                    result, binding, e
+                                )
+                            else:
+                                shuffle_summary = rr.build_shuffle_summary(
+                                    details, result, binding
+                                )
+                            rui.set_shuffle_summary(shuffle_summary)
+
+                    result.update(
+                        shuffle_summary or rr.empty_shuffle_summary()
+                    )
+                    notice = rui.pop_shuffle_notice()
+                    if notice:
+                        st.info(notice)
 
                     rui.render_results_panel(result)
+                    rui.render_shuffle_panel(result)
                     pl.gen_hurst_plot(q_list, hq)
                     pl.mass_exponent_plot(q_list, tau)
                     pl.singularity_spectrum_plot(alpha, f_alpha)
                     with st.spinner("In progress..."):
                         pl.spectrum_statistics_plot(
                             *rui.legacy_spectrum_args(result),
-                            r2, surrogate_results=surrogate_results,
+                            r2,
                         )
                 else:
                     if st.session_state.surrogate_test_run:
@@ -210,6 +242,7 @@ def main():
                             "A surrogate teszt nem fut ezen az illesztési sávon, "
                             "mert az nem érvényes előírt sáv."
                         )
+                    rui.pop_shuffle_notice()
 
         else:
             st.warning("Még nem töltöttél fel semmit.")

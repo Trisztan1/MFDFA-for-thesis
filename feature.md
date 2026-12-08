@@ -98,7 +98,9 @@ consume that same representation rather than independently recomputing values.
 
 ## Sub-feature 1 — Shared MF-DFA result model and sensitivity analysis
 
-**Status:** Not started.
+**Status:** Accepted (2026-12-08). Reviews:
+`docs/reviews/2026-12-07-mfdfa-result-model.md`,
+`docs/reviews/2026-12-07-mfdfa-result-model-followup.md`.
 
 ### Scope
 
@@ -164,7 +166,9 @@ Streamlit layout, result collection, CSV download, or surrogate-interface change
 
 ## Sub-feature 2 — MF-DFA results UI and identity metadata
 
-**Status:** Not started.
+**Status:** Accepted (2026-12-08). Reviews:
+`docs/reviews/2026-12-08-mfdfa-results-ui.md`,
+`docs/reviews/2026-12-08-mfdfa-results-ui-followup.md`.
 
 ### Scope
 
@@ -212,7 +216,8 @@ No saved-result collection, CSV download, or new surrogate functionality yet.
 
 ## Sub-feature 3 — Detailed shuffle results and lifecycle
 
-**Status:** Not started.
+**Status:** Accepted (2026-12-08). Review:
+`docs/reviews/2026-12-08-shuffle-results-lifecycle.md`.
 
 ### Scope
 
