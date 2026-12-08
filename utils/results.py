@@ -345,6 +345,85 @@ def _config_with_hash(
     return config
 
 
+def with_cascade_reference(
+    result: dict[str, Any], p: float, q_list: Any
+) -> dict[str, Any]:
+    """Return a result with cascade theory on the empirical finite q-grid.
+
+    The empirical result and robust settings come from the shared result model;
+    theoretical values use the existing engine functions.
+    """
+    q_values = np.asarray(q_list)
+    _, theoretical_alpha, theoretical_f = mfdfa_engine.cascade_theoretical_spectrum(
+        p, q_values
+    )
+    config = result["config"]
+    (
+        theoretical_alpha_min_robust,
+        theoretical_alpha_max_robust,
+        theoretical_width_robust,
+        _,
+        _,
+    ) = mfdfa_engine.spectrum_width_robust(
+        alpha=theoretical_alpha,
+        f_alpha=theoretical_f,
+        q_list=q_values,
+        q_width_max=config["robust_q_width_max"],
+        positive_q_only=config["robust_positive_q_only"],
+        f_floor=config["robust_f_floor"],
+    )
+    (
+        theoretical_alpha_min_raw,
+        theoretical_alpha_max_raw,
+        theoretical_width_raw,
+        _,
+        _,
+    ) = mfdfa_engine.spectrum_stats(
+        alpha=theoretical_alpha, f_alpha=theoretical_f
+    )
+    theoretical_asymptotic = mfdfa_engine.cascade_theoretical_width(p)
+
+    def relative_error(empirical: Any, theoretical: Any) -> float | None:
+        observed = _finite_float(empirical)
+        reference = _finite_float(theoretical)
+        if observed is None or reference is None or reference == 0.0:
+            return None
+        return float(abs(observed - reference) / reference * 100.0)
+
+    enriched = dict(result)
+    enriched["cascade_reference"] = {
+        "p": float(p),
+        "theoretical_delta_alpha_robust": _finite_float(
+            theoretical_width_robust
+        ),
+        "theoretical_delta_alpha_raw": _finite_float(theoretical_width_raw),
+        "theoretical_delta_alpha_asymptotic": _finite_float(
+            theoretical_asymptotic
+        ),
+        "theoretical_alpha_min_robust": _finite_float(
+            theoretical_alpha_min_robust
+        ),
+        "theoretical_alpha_max_robust": _finite_float(
+            theoretical_alpha_max_robust
+        ),
+        "theoretical_alpha_min_raw": _finite_float(theoretical_alpha_min_raw),
+        "theoretical_alpha_max_raw": _finite_float(theoretical_alpha_max_raw),
+        "relative_error_robust_finite_pct": relative_error(
+            result["delta_alpha_robust"], theoretical_width_robust
+        ),
+        "relative_error_raw_finite_pct": relative_error(
+            result["delta_alpha_raw"], theoretical_width_raw
+        ),
+        "relative_error_robust_asymptotic_pct": relative_error(
+            result["delta_alpha_robust"], theoretical_asymptotic
+        ),
+        "relative_error_raw_asymptotic_pct": relative_error(
+            result["delta_alpha_raw"], theoretical_asymptotic
+        ),
+    }
+    return enriched
+
+
 def assemble_mfdfa_result(
     signal: Any,
     lag_mf: Any,

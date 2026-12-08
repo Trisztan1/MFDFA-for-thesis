@@ -1,0 +1,337 @@
+"""Streamlit rendering and identity validation for MF-DFA result snapshots."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+
+GROUP_LABELS = ("amateur", "advanced", "master")
+_PARTICIPANT_RE = re.compile(r"v\.sz\._[1-9][0-9]*$")
+_PUZZLE_RE = re.compile(r"[1-9][0-9]*$")
+
+
+def validate_participant_id(value: Any) -> str:
+    text = str(value).strip()
+    if not _PARTICIPANT_RE.fullmatch(text):
+        raise ValueError(
+            "A vizsgálati személy azonosítója v.sz._<pozitív egész> formátumú "
+            "legyen, például v.sz._1."
+        )
+    return text
+
+
+def validate_puzzle_order(value: Any) -> int:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError("A feladvány sorozatszáma pozitív egész legyen.")
+    if isinstance(value, (int, np.integer)):
+        order = int(value)
+        if order > 0:
+            return order
+    elif _PUZZLE_RE.fullmatch(str(value).strip()):
+        return int(str(value).strip())
+    raise ValueError("A feladvány sorozatszáma pozitív egész legyen.")
+
+
+def validate_group_label(value: Any) -> str:
+    text = str(value)
+    if text not in GROUP_LABELS:
+        raise ValueError(
+            "A csoport értéke amateur, advanced vagy master lehet."
+        )
+    return text
+
+
+def validate_identity_metadata(
+    participant_id: Any, puzzle_order: Any, group_label: Any
+) -> dict[str, Any]:
+    return {
+        "participant_id": validate_participant_id(participant_id),
+        "puzzle_order": validate_puzzle_order(puzzle_order),
+        "group_label": validate_group_label(group_label),
+    }
+
+
+def metadata_inputs() -> dict[str, Any]:
+    """Collect uploaded-result identity in the main area, with validation."""
+    st.subheader("Az elemzés azonosítói")
+    participant_col, puzzle_col, group_col = st.columns(3)
+    with participant_col:
+        participant_id = st.text_input(
+            "Vizsgálati személy azonosítója",
+            value="v.sz._1",
+            key="mfdfa_participant_id",
+            help="Formátum: v.sz._<pozitív egész>, például v.sz._1.",
+        )
+    with puzzle_col:
+        puzzle_order = st.number_input(
+            "Feladvány sorozatszáma",
+            min_value=1,
+            step=1,
+            value=1,
+            key="mfdfa_puzzle_order",
+            help="A feladványok időrendi sorozatszáma, nem feltétlenül a külső feladvány-azonosító.",
+        )
+    with group_col:
+        group_label = st.selectbox(
+            "Csoport",
+            options=GROUP_LABELS,
+            key="mfdfa_group_label",
+        )
+
+    try:
+        identity = validate_identity_metadata(
+            participant_id, puzzle_order, group_label
+        )
+    except ValueError as exc:
+        st.error(str(exc))
+        return {"signal_type": "upload", "metadata_valid": False}
+    return {
+        **identity,
+        "signal_type": "upload",
+        "metadata_valid": True,
+    }
+
+
+def nan_if_missing(value: Any) -> Any:
+    """Adapt an unavailable result value for legacy numeric interfaces."""
+    return np.nan if value is None else value
+
+
+def legacy_spectrum_args(
+    result: dict[str, Any],
+) -> tuple[Any, Any, Any, Any, Any, Any, Any, Any, Any, Any]:
+    """Positional raw/robust arguments for the legacy spectrum renderer."""
+    return (
+        nan_if_missing(result["delta_alpha_robust"]),
+        nan_if_missing(result["delta_alpha_raw"]),
+        nan_if_missing(result["alpha_min_robust"]),
+        nan_if_missing(result["alpha_max_robust"]),
+        nan_if_missing(result["alpha_min_raw"]),
+        nan_if_missing(result["alpha_max_raw"]),
+        nan_if_missing(result["alpha_peak_robust"]),
+        nan_if_missing(result["alpha_peak_raw"]),
+        nan_if_missing(result["asymmetry_robust"]),
+        nan_if_missing(result["asymmetry_raw"]),
+    )
+
+
+def active_fit_arrays(result: dict[str, Any]) -> tuple[Any, Any, Any, Any, Any]:
+    """Reconstruct plotting arrays from the shared active q-rows."""
+    rows = [row for row in result["q_rows"] if row["band_type"] == "active"]
+    if not rows:
+        return (None, None, None, None, None)
+    hq = np.asarray([row["hq"] for row in rows], dtype=float)
+    r2 = np.asarray([row["fit_r2"] for row in rows], dtype=float)
+    tau = np.asarray([row["tau"] for row in rows], dtype=float)
+    alpha = np.asarray([row["alpha"] for row in rows], dtype=float)
+    f_alpha = np.asarray([row["f_alpha"] for row in rows], dtype=float)
+    return hq, r2, tau, alpha, f_alpha
+
+
+def _fmt(value: Any, digits: int = 4) -> str:
+    if value is None:
+        return "—"
+    return f"{value:.{digits}f}"
+
+
+def _band_text(band: dict[str, Any]) -> str:
+    if band["scale_start"] is None or band["scale_end"] is None:
+        return "nincs érvényes sáv"
+    return (
+        f"s = {band['scale_start']:.0f} → {band['scale_end']:.0f}; "
+        f"index [{band['fit_start_index']}:{band['fit_end_index_exclusive']}); "
+        f"{band['fit_point_count']} pont; "
+        f"{_fmt(band['fit_decades'], 3)} évtized"
+    )
+
+
+def _spectrum_rows(metrics: dict[str, Any], include_raw: bool) -> list[dict[str, Any]]:
+    rows = [
+        ("Δα", metrics["delta_alpha_robust"], metrics["delta_alpha_raw"]),
+        ("α minimum", metrics["alpha_min_robust"], metrics["alpha_min_raw"]),
+        ("α maximum", metrics["alpha_max_robust"], metrics["alpha_max_raw"]),
+        ("α csúcs", metrics["alpha_peak_robust"], metrics["alpha_peak_raw"]),
+        ("Bal szélesség", metrics["left_width_robust"], metrics["left_width_raw"]),
+        ("Jobb szélesség", metrics["right_width_robust"], metrics["right_width_raw"]),
+        ("Aszimmetria", metrics["asymmetry_robust"], metrics["asymmetry_raw"]),
+    ]
+    if include_raw:
+        return [
+            {"Mérőszám": name, "Robusztus": _fmt(robust), "Nyers": _fmt(raw)}
+            for name, robust, raw in rows
+        ]
+    return [
+        {"Mérőszám": name, "Robusztus": _fmt(robust)}
+        for name, robust, _ in rows
+    ]
+
+
+def _fit_quality_text(metrics: dict[str, Any]) -> str:
+    return (
+        f"h(2) = {_fmt(metrics['h2'])} (q = {_fmt(metrics['h2_q'], 2)}), "
+        f"h(2) R² = {_fmt(metrics['h2_r2'])}; "
+        f"minimum R² = {_fmt(metrics['min_fit_r2'])} "
+        f"(q = {_fmt(metrics['min_fit_r2_q'], 2)}); "
+        f"NaN R²: {metrics['fit_r2_nan_count']}/{metrics['fit_q_count']}"
+    )
+
+
+def _render_sensitivity(result: dict[str, Any]) -> None:
+    st.markdown("**Érzékenységi sáv**")
+    st.caption(_band_text(result["sensitivity_band"]))
+    status = result["sensitivity_status"]
+    if status == "ok":
+        metrics = result["sensitivity_metrics"]
+        if metrics is not None:
+            st.table(_spectrum_rows(metrics, include_raw=False))
+            st.caption(_fit_quality_text(metrics))
+            st.write(
+                "Δα (érzékenységi − elsődleges) = "
+                f"{_fmt(result['delta_alpha_sensitivity_minus_primary'])}"
+            )
+    elif status == "invalid_fit":
+        st.warning(
+            "Az érzékenységi sáv illesztése érvénytelen; az elsődleges "
+            "eredmény ettől függetlenül érvényes marad."
+        )
+    elif result["analysis_status"] == "manual_exploratory":
+        st.info("Kézi módban nem készül érzékenységi elemzés.")
+    else:
+        st.info(
+            "Az érzékenységi sáv nem érhető el ebben az elemzésben; az "
+            "elsődleges eredmény ettől függetlenül érvényes marad."
+        )
+
+
+def _render_cascade_reference(result: dict[str, Any]) -> None:
+    reference = result.get("cascade_reference")
+    if reference is None:
+        return
+    st.markdown("**Binomiális kaszkád — elméleti referencia**")
+    st.table([
+        {
+            "Referencia": "Véges q-tartomány",
+            "Robusztus Δα": _fmt(reference["theoretical_delta_alpha_robust"]),
+            "Nyers Δα": _fmt(reference["theoretical_delta_alpha_raw"]),
+            "Robusztus hiba": f"{_fmt(reference['relative_error_robust_finite_pct'], 1)}%",
+            "Nyers hiba": f"{_fmt(reference['relative_error_raw_finite_pct'], 1)}%",
+        },
+        {
+            "Referencia": "Aszimptotikus (q → ±∞)",
+            "Robusztus Δα": _fmt(reference["theoretical_delta_alpha_asymptotic"]),
+            "Nyers Δα": "—",
+            "Robusztus hiba": f"{_fmt(reference['relative_error_robust_asymptotic_pct'], 1)}%",
+            "Nyers hiba": f"{_fmt(reference['relative_error_raw_asymptotic_pct'], 1)}%",
+        },
+    ])
+
+
+def render_results_panel(result: dict[str, Any]) -> None:
+    """Render all applicable values from the shared result representation."""
+    st.subheader("Eredmények összefoglalója")
+    status = result["analysis_status"]
+    if status == "primary_prescribed":
+        st.success("Előírt elsődleges sáv — a robusztus Δα az elsődleges eredmény.")
+    elif status == "manual_exploratory":
+        if result["active_band_matches_primary"]:
+            st.warning(
+                "Kézi (exploratory) mód — az aktív sáv geometriája "
+                "megegyezik az előírt elsődleges sávval."
+            )
+        else:
+            st.warning(
+                "Kézi (exploratory) sáv — az eredmény nem az előírt "
+                "elsődleges sávon készült."
+            )
+    else:
+        st.error("Az elemzés eredménye nem használható elsődleges eredményként.")
+
+    width = result["delta_alpha_robust"]
+    h2 = result["h2"]
+    sensitivity_width = (
+        result["sensitivity_metrics"]["delta_alpha_robust"]
+        if result["sensitivity_metrics"] is not None
+        else None
+    )
+    metric_columns = st.columns(4)
+    metric_columns[0].metric("Robusztus Δα", _fmt(width))
+    metric_columns[1].metric("h(2)", _fmt(h2))
+    metric_columns[2].metric("Érzékenységi Δα", _fmt(sensitivity_width))
+    metric_columns[3].metric("N", str(result["qc"]["n_observations"]))
+
+    st.caption(
+        f"Elsődleges elemzésre alkalmas: "
+        f"{'igen' if result['primary_analysis_eligible'] else 'nem'}; "
+        f"aktív sáv: {_band_text(result['active_band'])}"
+    )
+
+    st.markdown("**Spektrumstatisztikák**")
+    st.table(_spectrum_rows(result, include_raw=True))
+    st.caption(
+        f"Robusztus q-pontok: {result['robust_q_count']} "
+        f"(q = {_fmt(result['robust_q_min'], 2)} … "
+        f"{_fmt(result['robust_q_max'], 2)}); "
+        + _fit_quality_text(result)
+    )
+
+    _render_sensitivity(result)
+    _render_cascade_reference(result)
+
+    with st.expander("Sáv, bemeneti QC és konfiguráció"):
+        qc = result["qc"]
+        config = result["config"]
+        st.table([
+            {"Sáv": "Aktív", "Tartomány": _band_text(result["active_band"])},
+            {
+                "Sáv": "Előírt elsődleges",
+                "Tartomány": _band_text(result["prescribed_primary_band"]),
+            },
+            {
+                "Sáv": "Előírt érzékenységi",
+                "Tartomány": _band_text(result["prescribed_sensitivity_band"]),
+            },
+        ])
+        st.write(
+            f"N = {qc['n_observations']}; zérus arány = {_fmt(qc['zero_pct'], 2)}%; "
+            f"N/4 = {qc['n_quarter']}; s_min = {_fmt(qc['s_min'], 0)}"
+        )
+        st.write(
+            f"Leghosszabb zérus szakasz = {qc['longest_zero_run']}; "
+            f"leghosszabb nem zérus konstans szakasz = "
+            f"{qc['longest_nonzero_const_run']}; "
+            f"leghosszabb konstans szakasz = {qc['longest_const_run']}"
+        )
+        st.write(
+            f"Lag rács: kért {config['lag_num_requested']}, "
+            f"effektív {config['lag_count_effective']}; "
+            f"q rács: kért {config['q_num_requested']}, "
+            f"effektív {config['q_count_effective']}; "
+            f"DFA{config['dfa_order']}"
+        )
+        st.caption(
+            f"Robusztus szélesség: |q| ≤ {config['robust_q_width_max']:g}, "
+            f"f(α) ≥ {config['robust_f_floor']:g}, "
+            f"positive_q_only = {config['robust_positive_q_only']}; "
+            f"start_ok = {qc['start_ok']}, span_ok = {qc['span_ok']}; "
+            f"config hash = {config['config_hash'][:12]}…"
+        )
+
+    with st.expander("Részletes q-eredmények"):
+        rows = result["q_rows"]
+        if rows:
+            frame = pd.DataFrame(rows).rename(columns={
+                "band_type": "Sáv",
+                "fit_start_index": "Fit start",
+                "fit_end_index_exclusive": "Fit end (exkluzív)",
+                "hq": "h(q)",
+                "fit_r2": "R²",
+                "f_alpha": "f(α)",
+                "included_in_robust_width": "Robusztus szélességben",
+            })
+            st.dataframe(frame, hide_index=True)
+        else:
+            st.info("Nincsenek kiszámított q-eredmények.")
