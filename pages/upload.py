@@ -1,5 +1,10 @@
+import hashlib
+import io
+
 import streamlit as st
 import pandas as pd
+
+from utils import pages_logic as pl
 
 
 def main():
@@ -66,6 +71,8 @@ def session_checks():
     if "database" not in st.session_state:
         st.session_state["database"] = {}
 
+    pl.initialize_upload_metadata()
+
     if "uploader_key_version" not in st.session_state:
         st.session_state["uploader_key_version"] = 0
         
@@ -73,13 +80,25 @@ def session_checks():
         st.session_state["selected_file"] = None
 
 
+def hash_and_read_csv(uploaded_file):
+    """Hash the original bytes and parse the same bytes into a DataFrame."""
+    raw_bytes = uploaded_file.getvalue()
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    frame = pd.read_csv(io.BytesIO(raw_bytes))
+    return digest, frame
+
+
 def add_to_session_state(uploaded_files):
     for file in uploaded_files:
         if file.name not in st.session_state.database:
-            st.session_state.database[file.name] = pd.read_csv(file)
+            digest, frame = hash_and_read_csv(file)
+            st.session_state.database[file.name] = frame
+            pl.record_uploaded_file_sha256(file.name, digest)
+
 
 def reset_page_delete_files():
     st.session_state.database.clear()
+    pl.clear_upload_metadata()
     # here you update the session state of the uploader so when you delete files you get a new uploader
     st.session_state.uploader_key_version += 1
     st.session_state.selected_file = None

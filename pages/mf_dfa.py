@@ -4,6 +4,7 @@ import mfdfa_engine
 from utils import pages_logic as pl
 from utils import results as rr
 from utils import results_ui as rui
+from utils import snapshots as rs
 
 
 def main():
@@ -19,6 +20,7 @@ def main():
     )
 
     rui.initialize_shuffle_state()
+    rui.initialize_saved_results_state()
 
     st.title("It tudod megnézni az adatod ***Multifraktál*** jellegét")
 
@@ -101,6 +103,34 @@ def main():
                     reference["theoretical_delta_alpha_asymptotic"]
                 ),
             )
+
+        cascade_generation = {
+            "n_levels": int(n_levels),
+            "split_p": float(p),
+            "generation_seed": int(seed),
+        }
+
+        def build_cascade_snapshot():
+            return rs.build_snapshot(
+                result,
+                signal=measure,
+                identity=None,
+                source_file=None,
+                input_file_sha256=None,
+                display_sampling_rate_hz=None,
+                cascade_generation=cascade_generation,
+                current_shuffle_binding=None,
+            )
+
+        rui.render_save_action(
+            build_cascade_snapshot,
+            disabled=False,
+            label=(
+                "Eredmény mentése"
+                if display["can_show_full"] else "Hibás sáv mentése"
+            ),
+            key="mfdfa_save_cascade",
+        )
 
     else:
         pl.session_checks()
@@ -244,8 +274,55 @@ def main():
                         )
                     rui.pop_shuffle_notice()
 
+                source_file = st.session_state.get("selected_file")
+                input_file_sha256 = pl.uploaded_file_sha256(source_file)
+                metadata_valid = bool(
+                    result.get("identity", {}).get("metadata_valid")
+                )
+
+                def build_upload_snapshot():
+                    return rs.build_snapshot(
+                        result,
+                        signal=signal,
+                        identity=result.get("identity", {}),
+                        source_file=source_file,
+                        input_file_sha256=input_file_sha256,
+                        display_sampling_rate_hz=sampling_rate,
+                        cascade_generation=None,
+                        current_shuffle_binding=binding,
+                    )
+
+                disabled_reason = None
+                if not metadata_valid:
+                    disabled_reason = (
+                        "A mentéshez érvényes vizsgálati személy-, feladvány- "
+                        "és csoportadat szükséges."
+                    )
+                elif input_file_sha256 is None or not source_file:
+                    disabled_reason = (
+                        "A feltöltött fájl eredeti hash-e nem érhető el; "
+                        "töltsd fel újra a fájlt."
+                    )
+
+                rui.render_save_action(
+                    build_upload_snapshot,
+                    disabled=(
+                        not metadata_valid
+                        or input_file_sha256 is None
+                        or not source_file
+                    ),
+                    label=(
+                        "Eredmény mentése"
+                        if display["can_show_full"] else "Hibás sáv mentése"
+                    ),
+                    key="mfdfa_save_upload",
+                    disabled_reason=disabled_reason,
+                )
+
         else:
             st.warning("Még nem töltöttél fel semmit.")
+
+    rui.render_saved_results()
 
 
 

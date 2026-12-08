@@ -74,6 +74,11 @@ def _empty_metrics() -> dict[str, Any]:
     return {field: None for field in _METRIC_FIELDS}
 
 
+def empty_metrics() -> dict[str, Any]:
+    """Return all active-band estimate fields as unavailable."""
+    return _empty_metrics()
+
+
 def _finite_float(value: Any) -> float | None:
     if value is None:
         return None

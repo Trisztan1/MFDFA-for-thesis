@@ -1,4 +1,4 @@
-"""Sub-feature 2: result UI and identity metadata checks.
+"""Sub-features 2-4: result UI, shuffle lifecycle, and saved snapshots.
 
 AppTest uses controlled positive F(q,s) arrays so the probes exercise UI/state
 without re-running the MFDFA package or relying on participant data.
@@ -18,6 +18,23 @@ from utils import results_ui as rui  # noqa: E402
 from utils import pages_logic as pl  # noqa: E402
 
 PAGE = Path(__file__).resolve().parent.parent / "pages" / "mf_dfa.py"
+
+
+def save_buttons(at):
+    return [
+        button for button in at.button
+        if button.label in ("Eredmény mentése", "Hibás sáv mentése")
+    ]
+
+
+def click_save(at):
+    buttons = save_buttons(at)
+    if not buttons:
+        raise AssertionError("save button not found")
+    button = buttons[0]
+    if button.disabled:
+        raise AssertionError("save button is disabled")
+    button.click().run()
 
 
 def fake_run_mfdfa(y, lag_start, lag_stop, lag_num, q_start, q_stop, q_num,
@@ -41,7 +58,11 @@ def run_app(n=714, generated=False, manual=False,
             sensitivity_unavailable=False, damage=False,
             empty_robust=False, manual_primary_equal=False,
             trigger_surrogate=False, n_surrogates=20,
-            rerun_after_surrogate=False, change_after_surrogate=None):
+            rerun_after_surrogate=False, change_after_surrogate=None,
+            invalid_metadata=False, save_result=False, save_count=1,
+            rerun_after_save=False, change_after_save=None,
+            save_again=False, upload_sha256="a" * 64,
+            surrogate_before_save=None):
     seen = {"assembled": [], "rendered": []}
     original_run = engine.run_mfdfa
     original_assemble = rr.assemble_mfdfa_result
@@ -85,6 +106,9 @@ def run_app(n=714, generated=False, manual=False,
             at.session_state["selected_file"] = "series.csv"
             at.session_state["analysis_started"] = True
             at.session_state["surrogate_test_run"] = False
+            at.session_state[pl.UPLOAD_METADATA_KEY] = {
+                "series.csv": {"input_file_sha256": upload_sha256}
+            }
         at.run()
         if generated:
             at.toggle[0].set_value(True)
@@ -113,6 +137,38 @@ def run_app(n=714, generated=False, manual=False,
         if change_after_surrogate is not None:
             change_after_surrogate(at)
             at.run()
+        if invalid_metadata and not generated:
+            for element in at.text_input:
+                if element.label == "Vizsgálati személy azonosítója":
+                    element.set_value("érvénytelen")
+                    break
+            else:
+                raise AssertionError("participant text input not found")
+            at.run()
+        if surrogate_before_save is not None and not generated:
+            desired_n, desired_seed = surrogate_before_save
+            found_n = False
+            found_seed = False
+            for element in at.number_input:
+                if element.label == "n_surrogates":
+                    element.set_value(desired_n)
+                    found_n = True
+                elif element.label == "surrogate_seed":
+                    element.set_value(desired_seed)
+                    found_seed = True
+            if not (found_n and found_seed):
+                raise AssertionError("surrogate parameter widgets not found")
+            at.run()
+        if save_result:
+            for _ in range(save_count):
+                click_save(at)
+            if rerun_after_save:
+                at.run()
+            if change_after_save is not None:
+                change_after_save(at)
+                at.run()
+                if save_again:
+                    click_save(at)
     finally:
         engine.run_mfdfa = original_run
         rr.assemble_mfdfa_result = original_assemble
@@ -389,6 +445,192 @@ def main() -> None:
          rendered["shuffle_status"] == "not_run"
          and not any("Surrogate (shuffle) teszt" in text
                      for text in text_values(at)))
+
+    # --- Sub-feature 4: explicit snapshots and saved-results table ---
+    at, seen = run_app(save_result=True, rerun_after_save=True)
+    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    snapshot = saved[0]
+    c.ok("AppTest snapshot: explicit save persists one upload record",
+         len(saved) == 1
+         and snapshot["schema_version"] == "1"
+         and snapshot["signal_type"] == "upload"
+         and snapshot["source_file"] == "series.csv"
+         and snapshot["input_file_sha256"] == "a" * 64
+         and snapshot["analysis_result"]["analysis_status"]
+         == "primary_prescribed",
+         f"saved={len(saved)}")
+    c.ok("AppTest snapshot: upload identity and result payload are retained",
+         snapshot["participant_id"] == "v.sz._1"
+         and snapshot["puzzle_order"] == 1
+         and snapshot["group_label"] == "amateur"
+         and snapshot["config_hash"]
+         == snapshot["analysis_result"]["config"]["config_hash"]
+         and bool(snapshot["analysis_result"]["q_rows"]))
+    c.ok("AppTest snapshot: provenance is attached",
+         (snapshot["app_revision"] == "unknown"
+          or len(snapshot["app_revision"]) == 40)
+         and {"python", "mfdfa", "numpy", "pandas", "streamlit"}
+         == set(snapshot["software_versions"])
+         and snapshot["display_sampling_rate_hz"] == 150.0)
+    c.ok("AppTest snapshot: saved-results table is visible",
+         "Mentett eredmények" in subheaders(at)
+         and any("series.csv" in text for text in text_values(at)))
+    c.ok("AppTest snapshot: pre-run surrogate selection is retained separately",
+         snapshot["surrogate_binding"]["n_surrogates"] == 100
+         and snapshot["surrogate_binding"]["seed"] == 0
+         and snapshot["analysis_result"]["shuffle_status"] == "not_run"
+         and snapshot["analysis_result"]["shuffle_n_requested"] is None
+         and snapshot["analysis_result"]["shuffle_seed"] is None
+         and snapshot["analysis_result"]["shuffle_binding"] is None)
+
+    at, seen = run_app(
+        save_result=True,
+        surrogate_before_save=(37, 9),
+    )
+    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    c.ok("AppTest snapshot: non-default pre-run surrogate parameters persist",
+         len(saved) == 1
+         and saved[0]["surrogate_binding"]["n_surrogates"] == 37
+         and saved[0]["surrogate_binding"]["seed"] == 9
+         and saved[0]["analysis_result"]["shuffle_status"] == "not_run"
+         and saved[0]["analysis_result"]["shuffle_n_requested"] is None
+         and saved[0]["analysis_result"]["shuffle_seed"] is None)
+
+    at, seen = run_app(
+        trigger_surrogate=True,
+        n_surrogates=20,
+        save_result=True,
+    )
+    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    c.ok("AppTest snapshot: successful shuffle provenance is retained",
+         len(saved) == 1
+         and saved[0]["analysis_result"]["shuffle_status"] == "success"
+         and saved[0]["surrogate_binding"]["n_surrogates"] == 20
+         and saved[0]["surrogate_binding"]["seed"] == 0
+         and saved[0]["analysis_result"]["shuffle_binding"]
+         == saved[0]["surrogate_binding"])
+
+    at, seen = run_app(
+        save_result=True,
+        save_count=2,
+        surrogate_before_save=(37, 9),
+    )
+    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    c.ok("AppTest snapshot: repeated save is idempotent",
+         len(saved) == 1
+         and saved[0]["surrogate_binding"]["n_surrogates"] == 37
+         and any("már mentve van" in text for text in text_values(at)))
+
+    def change_q_start(app):
+        for element in app.number_input:
+            if element.label == "q_start":
+                element.set_value(-4.5)
+                return
+        raise AssertionError("q_start widget not found")
+
+    at, seen = run_app(
+        save_result=True,
+        change_after_save=change_q_start,
+        save_again=True,
+    )
+    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    c.ok("AppTest snapshot: changed configuration creates a new result",
+         len(saved) == 2
+         and saved[0]["config_hash"] != saved[1]["config_hash"])
+    c.ok("AppTest snapshot: mixed primary configurations warn",
+         any("config_hash" in element.value for element in at.warning))
+
+    at, seen = run_app(
+        save_result=True,
+        change_after_save=change_q_start,
+    )
+    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    c.ok("AppTest snapshot: later configuration change cannot alter saved row",
+         len(saved) == 1
+         and saved[0]["analysis_result"]["config"]["q_start"] == -5.0
+         and seen["rendered"][-1]["config"]["q_start"] == -4.5)
+
+    def change_file(app):
+        app.session_state["database"]["series2.csv"] = pd.DataFrame({
+            "distance": np.linspace(0.002, 0.03, 714)
+        })
+        app.session_state["selected_file"] = "series2.csv"
+        app.session_state[pl.UPLOAD_METADATA_KEY]["series2.csv"] = {
+            "input_file_sha256": "b" * 64
+        }
+        app.session_state["analysis_started"] = True
+
+    at, seen = run_app(
+        save_result=True,
+        change_after_save=change_file,
+        save_again=True,
+    )
+    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    c.ok("AppTest snapshot: changing files preserves old rows and saves new ones",
+         len(saved) == 2
+         and saved[0]["source_file"] == "series.csv"
+         and saved[1]["source_file"] == "series2.csv")
+
+    at, seen = run_app(invalid_metadata=True)
+    buttons = save_buttons(at)
+    c.ok("AppTest snapshot: invalid upload metadata disables saving",
+         len(buttons) == 1
+         and buttons[0].disabled
+         and at.session_state[rui.SAVED_RESULTS_KEY] == [])
+
+    at, seen = run_app(
+        n=200,
+        save_result=True,
+        surrogate_before_save=(31, 7),
+    )
+    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    c.ok("AppTest snapshot: failed-band save keeps empty estimates",
+         len(saved) == 1
+         and saved[0]["analysis_status"] == "invalid_band"
+         and saved[0]["input_file_sha256"] == "a" * 64
+         and saved[0]["participant_id"] == "v.sz._1"
+         and saved[0]["surrogate_binding"]["n_surrogates"] == 31
+         and saved[0]["surrogate_binding"]["seed"] == 7
+         and saved[0]["analysis_result"]["q_rows"] == []
+         and saved[0]["analysis_result"]["delta_alpha_robust"] is None
+         and saved[0]["analysis_result"]["shuffle_status"] == "not_run"
+         and saved[0]["analysis_result"]["shuffle_n_requested"] is None
+         and saved[0]["analysis_result"]["shuffle_seed"] is None)
+
+    at, seen = run_app(generated=True, save_result=True)
+    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    c.ok("AppTest snapshot: cascade save records generation provenance",
+         len(saved) == 1
+         and saved[0]["signal_type"] == "cascade"
+         and saved[0]["source_file"] is None
+         and saved[0]["input_file_sha256"] is None
+         and saved[0]["n_levels"] == 14
+         and saved[0]["split_p"] == 0.25
+         and saved[0]["generation_seed"] == 0
+         and saved[0]["participant_id"] is None
+         and saved[0]["surrogate_binding"] is None)
+
+    def change_seed_after_surrogate(app):
+        for element in app.number_input:
+            if element.label == "surrogate_seed":
+                element.set_value(1)
+                return
+        raise AssertionError("surrogate_seed widget not found")
+
+    at, seen = run_app(
+        trigger_surrogate=True,
+        n_surrogates=20,
+        change_after_surrogate=change_seed_after_surrogate,
+        save_result=True,
+    )
+    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    c.ok("AppTest snapshot: stale shuffle summary is not attached",
+         len(saved) == 1
+         and saved[0]["analysis_result"]["shuffle_status"] == "not_run"
+         and saved[0]["surrogate_binding"]["n_surrogates"] == 20
+         and saved[0]["surrogate_binding"]["seed"] == 1
+         and saved[0]["analysis_result"]["shuffle_n_requested"] is None
+         and saved[0]["analysis_result"]["shuffle_seed"] is None)
 
     c.finish()
 

@@ -1,20 +1,31 @@
 """Streamlit rendering and identity validation for MF-DFA result snapshots."""
 from __future__ import annotations
 
+import copy
 import re
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
 import streamlit as st
 
+from utils import snapshots as snapshots
+
 
 GROUP_LABELS = ("amateur", "advanced", "master")
 _PARTICIPANT_RE = re.compile(r"v\.sz\._[1-9][0-9]*$")
 _PUZZLE_RE = re.compile(r"[1-9][0-9]*$")
+_SIGNAL_TYPE_LABELS = {"upload": "feltöltés", "cascade": "kaszkád"}
+_RESULT_STATUS_LABELS = {
+    "primary_prescribed": "előírt elsődleges",
+    "manual_exploratory": "kézi (exploratory)",
+    "invalid_band": "érvénytelen sáv",
+    "invalid_fit": "érvénytelen illesztés",
+}
 
 SHUFFLE_STATE_KEY = "mfdfa_shuffle_summary"
 SHUFFLE_NOTICE_KEY = "mfdfa_shuffle_notice"
+SAVED_RESULTS_KEY = "mfdfa_saved_results"
 SHUFFLE_STALE_NOTICE = (
     "A korábbi surrogate eredmény a beállítások változása miatt "
     "érvénytelenítve lett."
@@ -128,6 +139,105 @@ def pop_shuffle_notice() -> str | None:
     notice = st.session_state.get(SHUFFLE_NOTICE_KEY)
     st.session_state[SHUFFLE_NOTICE_KEY] = None
     return notice if isinstance(notice, str) else None
+
+
+def initialize_saved_results_state() -> None:
+    saved = st.session_state.setdefault(SAVED_RESULTS_KEY, [])
+    if not isinstance(saved, list):
+        st.session_state[SAVED_RESULTS_KEY] = []
+
+
+def get_saved_results() -> list[dict[str, Any]]:
+    saved = st.session_state.get(SAVED_RESULTS_KEY)
+    return saved if isinstance(saved, list) else []
+
+
+def append_saved_result(snapshot: dict[str, Any]) -> tuple[bool, str]:
+    saved = st.session_state.setdefault(SAVED_RESULTS_KEY, [])
+    if not isinstance(saved, list):
+        saved = []
+        st.session_state[SAVED_RESULTS_KEY] = saved
+
+    if snapshots.is_duplicate_snapshot(snapshot, saved):
+        existing = next(
+            (
+                item for item in saved
+                if item.get("snapshot_key") == snapshot.get("snapshot_key")
+            ),
+            {},
+        )
+        return False, str(existing.get("result_id") or "")
+
+    saved.append(copy.deepcopy(snapshot))
+    return True, str(snapshot.get("result_id") or "")
+
+
+def render_save_action(
+    build_snapshot: Callable[[], dict[str, Any]],
+    *,
+    disabled: bool,
+    label: str,
+    key: str,
+    disabled_reason: str | None = None,
+) -> None:
+    if disabled and disabled_reason:
+        st.caption(disabled_reason)
+    if st.button(label, key=key, disabled=disabled):
+        try:
+            snapshot = build_snapshot()
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        added, result_id = append_saved_result(snapshot)
+        if added:
+            st.success(f"Eredmény mentve: {result_id}")
+        else:
+            st.info(f"Ez az eredmény már mentve van: {result_id}")
+
+
+def render_saved_results() -> None:
+    saved = get_saved_results()
+    if not saved:
+        return
+
+    st.subheader("Mentett eredmények")
+    rows = []
+    for snapshot in saved:
+        analysis = snapshot.get("analysis_result")
+        if not isinstance(analysis, dict):
+            analysis = {}
+        puzzle = snapshot.get("puzzle_order")
+        config_hash = str(snapshot.get("config_hash") or "")
+        signal_type = str(snapshot.get("signal_type") or "")
+        analysis_status = str(snapshot.get("analysis_status") or "")
+        rows.append({
+            "Azonosító": str(snapshot.get("result_id") or "")[:12],
+            "Létrehozva (UTC)": snapshot.get("created_at_utc") or "",
+            "Forrás": snapshot.get("source_file") or "—",
+            "Típus": _SIGNAL_TYPE_LABELS.get(signal_type, signal_type or "—"),
+            "Vizsgálati személy": snapshot.get("participant_id") or "—",
+            "Feladvány": str(puzzle) if puzzle is not None else "—",
+            "Csoport": snapshot.get("group_label") or "—",
+            "Állapot": _RESULT_STATUS_LABELS.get(
+                analysis_status, analysis_status or "—"
+            ),
+            "Elsődleges": (
+                "igen" if snapshot.get("primary_analysis_eligible") else "nem"
+            ),
+            "Konfiguráció": config_hash[:12] if config_hash else "—",
+            "Surrogate": _shuffle_status_label(
+                str(analysis.get("shuffle_status") or "not_run")
+            ),
+        })
+    st.dataframe(pd.DataFrame(rows), hide_index=True)
+
+    hashes = snapshots.primary_config_hashes(saved)
+    if len(hashes) > 1:
+        st.warning(
+            "Figyelem: az elsődleges elemzésre alkalmas mentett eredmények "
+            "eltérő config_hash értékkel rendelkeznek. Ezeket nem szabad "
+            "automatikusan összevonni."
+        )
 
 
 def nan_if_missing(value: Any) -> Any:

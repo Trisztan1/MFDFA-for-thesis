@@ -306,6 +306,39 @@ def session_checks():
     if "surrogate_test_run" not in st.session_state:
         st.session_state["surrogate_test_run"] = False
 
+
+# Original uploaded-file hashes are kept separately from the DataFrames so
+# file_check() and the analysis code keep their existing single-DataFrame
+# contract. This store is cleared together with st.session_state.database.
+UPLOAD_METADATA_KEY = "mfdfa_upload_metadata"
+
+
+def initialize_upload_metadata():
+    st.session_state.setdefault(UPLOAD_METADATA_KEY, {})
+
+
+def uploaded_file_sha256(filename):
+    metadata = st.session_state.get(UPLOAD_METADATA_KEY, {})
+    if not isinstance(metadata, dict):
+        return None
+    entry = metadata.get(filename)
+    if not isinstance(entry, dict):
+        return None
+    digest = entry.get("input_file_sha256")
+    return digest if isinstance(digest, str) else None
+
+
+def record_uploaded_file_sha256(filename, digest):
+    metadata = st.session_state.get(UPLOAD_METADATA_KEY)
+    if not isinstance(metadata, dict):
+        metadata = {}
+        st.session_state[UPLOAD_METADATA_KEY] = metadata
+    metadata[filename] = {"input_file_sha256": digest}
+
+
+def clear_upload_metadata():
+    st.session_state[UPLOAD_METADATA_KEY] = {}
+
 ##################################
 
 def getting_time(signal, sampling_rate):

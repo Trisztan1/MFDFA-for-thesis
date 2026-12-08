@@ -263,7 +263,9 @@ No result collection or CSV download yet. No IAAFT behavior.
 
 ## Sub-feature 4 — Immutable session result collection and provenance
 
-**Status:** Not started.
+**Status:** Accepted (2026-12-08). Reviews:
+`docs/reviews/2026-12-08-session-result-snapshots.md`,
+`docs/reviews/2026-12-08-session-result-snapshots-followup.md`.
 
 ### Scope
 
