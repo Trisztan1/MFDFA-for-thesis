@@ -323,6 +323,7 @@ def main():
             st.warning("Még nem töltöttél fel semmit.")
 
     rui.render_saved_results()
+    rui.render_export_downloads()
 
 
 

@@ -1,6 +1,6 @@
 # Architecture
 
-Actual architecture of the MF-DFA thesis app, as verified by reading the code on 2026-12-07. This file documents what exists; it does not describe planned functionality.
+Actual architecture of the MF-DFA thesis app, as verified by reading the code on 2026-12-09. This file documents what exists; it does not describe planned functionality.
 
 ## 1. Overview
 
@@ -35,9 +35,13 @@ pages/home.py              Intro page
 pages/dfa.py               Monofractal (DFA) analysis page
 pages/mf_dfa.py             Multifractal (MF-DFA) analysis page
 pages/upload.py            CSV upload, preview, selection
-utils/pages_logic.py       Shared UI helpers (sidebar widgets, plot wrappers)
+utils/pages_logic.py       Shared UI helpers (sidebar/plot wrappers, upload-hash metadata)
+utils/results.py           Pure shared MF-DFA result assembly and shuffle/cascade summaries
+utils/results_ui.py        Results/shuffle/snapshot rendering, identity metadata, CSV downloads
+utils/snapshots.py         Immutable session snapshots, provenance, and idempotency keys
+utils/csv_export.py        Pure summary and q-level CSV serialization
 utils/__init__.py          Empty package init
-validation/                MF-DFA numerical harness (17 files: 13 runnable scripts + 3 helpers + 1 data file)
+validation/                MF-DFA numerical/result harness (22 files: 18 runnable scripts + 3 helpers + 1 data file)
   _common.py               Shared bootstrap, standard pipeline, PASS/FAIL collector
   _protocol.py             Frozen-protocol loading + sha256/commit provenance hashes
   _iaaft_ref.py            Independent IAAFT reimplementation (validation-only, numpy-only)
@@ -55,10 +59,15 @@ validation/                MF-DFA numerical harness (17 files: 13 runnable scrip
   protocol_check.py        Frozen-protocol field/value checks + hash printout
   fou_subtract_one.py      Slope-convention correctness (subtract_one toggle)
   hq_fit_quality.py        R² fit-quality regression test (append-bug trap)
+  results_model.py         Shared result-model and sensitivity checks
+  shuffle_results.py       Shuffle summary and lifecycle checks
+  snapshots.py             Immutable snapshot/provenance checks
+  results_ui.py            Focused AppTests: result UI, shuffle, snapshots, export
+  export.py                Summary/q-level CSV schema, precision, and state checks
 docs/completed-features/   Archived feature specifications
 docs/references/           Reference documents (methodology, data processing, review guidelines)
 docs/results/              Dated, hash-stamped experiment records (seeds + versions + hashes)
-docs/reviews/              Review reports (written by @stats-reviewer)
+docs/reviews/              Review reports (written by independent review agents)
 docs/sample_data/          Processed gaze series for local analysis (2 participants x 9 puzzles; retained for optional IAAFT work)
 ```
 
@@ -78,8 +87,9 @@ docs/sample_data/          Processed gaze series for local analysis (2 participa
 - `spectrum(hq, q_list)` — Legendre transform: `tau = q*h(q) - 1`, `alpha = np.gradient(tau, q)`, `f(alpha) = q*alpha - tau`.
 - `spectrum_stats(alpha, f_alpha)` — returns `(alpha_min, alpha_max, width_raw, alpha_peak, asymmetry)` for the raw spectrum. Left/right widths are computed internally to form `asymmetry = right - left` but are not returned separately.
 - `spectrum_width_robust(alpha, f_alpha, q_list, q_width_max, positive_q_only, f_floor)` — trimmed analogue returning `(r_alpha_min, r_alpha_max, width_robust, r_alpha_peak, asymmetry_robust)`: drops fragile extreme-q points (`|q| > q_width_max`, optionally q≤0) and `f < f_floor`. The retained-q mask is not returned.
-- `_surrogate_widths(signal, n_surrogates, robust_width, mfdfa_parameters, fit_start, fit_end, generate, seed)` — shared surrogate-test loop used by both tests: the F3 non-finite-width guard, invalid-candidate skipping (up to `5*n` attempts), the per-surrogate MF-DFA pipeline, and the p-value `(1 + #{widths >= observed}) / (n + 1)`. Returns `(mean, median, std, lower, upper, p_value, accepted_aux)`, where the percentiles are 2.5/97.5 and `std` is population SD (`np.std`, ddof=0). The complete null-width array, min/max, attempt count, and `k` are not returned; `accepted_aux` carries IAAFT diagnostics. Raises a Hungarian `ValueError` if too few valid surrogates.
-- `shuffled_surrogate_test(signal, n_surrogates, robust_width, mfdfa_parameters, fit_start, fit_end, seed)` — thin wrapper over `_surrogate_widths`: permutation surrogates (distribution preserved, temporal order destroyed); same six-value return tuple as before the refactor (byte-identical results).
+- `_surrogate_widths(signal, n_surrogates, robust_width, mfdfa_parameters, fit_start, fit_end, generate, seed)` — shared surrogate-test loop used by both tests: the F3 non-finite-width guard, invalid-candidate skipping (up to `5*n` attempts), the per-surrogate MF-DFA pipeline, and the p-value `(1 + #{widths >= observed}) / (n + 1)`. Returns `(mean, median, std, lower, upper, p_value, accepted_aux, details)`, where the percentiles are 2.5/97.5, `std` is population SD (`np.std`, ddof=0), and `details = {k, n_requested, n_valid, minimum, maximum}`. The full null-width array and attempt count are not returned; `accepted_aux` carries IAAFT diagnostics. Raises a Hungarian `ValueError` if too few valid surrogates.
+- `shuffled_surrogate_test(signal, n_surrogates, robust_width, mfdfa_parameters, fit_start, fit_end, seed)` — thin wrapper over `_surrogate_widths`: permutation surrogates (distribution preserved, temporal order destroyed); returns the legacy six-value tuple (byte-identical results).
+- `shuffled_surrogate_test_details(signal, n_surrogates, robust_width, mfdfa_parameters, fit_start, fit_end, seed)` — same draw/loop as `shuffled_surrogate_test`, returning a dict with the six statistics plus `k`, requested/valid counts, and the null minimum/maximum. Reporting-only: random draws, widths, and p-values are unchanged.
 - `_iaaft_generate(signal, rng, max_iter, tol)` — one IAAFT surrogate drawn from `rng`: spectrum step (impose target amplitudes, keep current phases, zero-magnitude bins handled without division) and distribution step (stable rank-order back onto the original values → exact value multiset); stops on rank-order stability, relative spectral-error change below `tol`, or `max_iter`. **Changed 2026-11-22:** returns `(surrogate, iterations, rel_spectral_error, stop_reason)` where `rel_spectral_error = mean((A - A_s)²) / mean(A²)` (scale invariant) and `stop_reason ∈ {rank_fixed_point, tolerance, cap}` (rank fixed point wins ties; checked first). Reporting only — p-values are byte-identical.
 - `iaaft_surrogate(signal, seed=None, max_iter=500, tol=1e-6)` — seeded public wrapper around `_iaaft_generate`, same four-value return.
 - `iaaft_surrogate_test(signal, n_surrogates, robust_width, mfdfa_parameters, fit_start, fit_end, seed=None, max_iter=500, tol=1e-6)` — same contract as `shuffled_surrogate_test`; returns a 7-tuple: the six statistics plus `diagnostics = (mean_iterations, max_iterations_used, mean_rel_spectral_error, max_rel_spectral_error, stop_counts)` with `stop_counts = (n_rank_fixed_point, n_tolerance, n_capped)`; `n_capped` counts only surrogates that reached `max_iter` without meeting a stopping rule (IAAFT F5). See the IAAFT review subsection in §7 for the calibration caveat.
@@ -94,42 +104,143 @@ All plotting functions call `st.plotly_chart` directly, so the engine module is 
 
 - `home.py` — `set_page_config`, title, one-line intro, and a "Mi is az az MFDFA?" header with no content under it yet.
 - `dfa.py` — monofractal page. Sidebar toggle "Generálj jelet": **on** → fOU parameters, `generate_fou`, `run_mfdfa` (default q-range −5..5), `get_dfa`, `fit_dfa_exponent` with default `subtract_one=True` (fOU is level-like; slope ≈ H+1). **off** → uploaded-data branch: session checks, `file_check`, validation (exactly 1 column, numeric, all finite — otherwise `st.error` + `st.stop`), sampling-rate-derived time axis, same pipeline with `subtract_one=False` (uploaded signals are increment-like, e.g. velocity; slope ≈ H).
-- `mf_dfa.py` — multifractal page with parallel cascade and upload branches that currently repeat the pipeline wiring. Both use the pre-specified MF-DFA band rule from `utils.pages_logic` (`mf_band_rule`): `fit_start` defaults to the constant-run start, `fit_end` to the primary end, and the fit-end slider is capped at the exclusive `N/4` end. The sidebar offers prescribed/manual band mode and shows `L`, `s_min`, primary/sensitivity ranges and `N//4`.
-  - **Cascade branch:** `binomial_cascade`, full MF-DFA pipeline, empirical raw + robust spectrum stats, and theoretical comparison — both asymptotic Δα and the finite-q theoretical spectrum — reported as % errors.
-  - **Uploaded branch:** the same pipeline plus an optional shuffled-surrogate test (sidebar button, `n_surrogates` default 100, seed). A valid primary/manual band gates fitted h(q)/τ(q)/spectrum and the surrogate on `get_valid_fitting_range`. The surrogate result is a local, one-shot value; it is not persisted across ordinary reruns.
-  - **Band states:** a failed pre-specified rule shows only raw F(s) curves from the no-fit helper; it does not call `compute_hq`, draw fit lines/R², report a valid width/spectrum, or run the surrogate. Short/empty inputs stop at `mfdfa_input_guard`; manual changes are exploratory, and the surrogate uses the same active `fit_start`/`fit_end` as the observed width.
-  - **Sensitivity:** primary and sensitivity ranges are displayed, but only the active band is fitted and summarized; no separate sensitivity-band result is currently calculated.
+- `mf_dfa.py` — multifractal page with parallel cascade and upload branches that both feed the shared `utils.results.assemble_mfdfa_result` assembler; there is no third analysis pipeline. Both use the pre-specified MF-DFA band rule from `utils.pages_logic` (`mf_band_rule`): `fit_start` defaults to the constant-run start, `fit_end` to the primary end, and the fit-end slider is capped at the exclusive `N/4` end. The sidebar offers prescribed/manual band mode and shows `L`, `s_min`, primary/sensitivity ranges and `N//4`.
+  - **Cascade branch:** `binomial_cascade`, shared result assembly, `with_cascade_reference` for finite-q/asymptotic theoretical widths and relative errors, the results panel/plots, and an explicit cascade snapshot save action.
+  - **Uploaded branch:** shared result assembly plus identity metadata (`utils.results_ui.metadata_inputs`), the persistent shuffle summary bound to the signal/config/band/seed, the results and shuffle panels, and an explicit upload snapshot save action. A changed binding clears the stale shuffle summary; failed bands cannot acquire a surrogate success.
+  - **Band states:** a failed pre-specified rule shows only raw F(s) curves from the no-fit helper; it does not call `compute_hq`, draw fit lines/R², report a valid width/spectrum, or run the surrogate. It can still be saved as an invalid-band record with status/QC and empty estimates. Short/empty inputs stop at `mfdfa_input_guard`; manual changes are exploratory, and the surrogate uses the same active `fit_start`/`fit_end` as the observed width.
+  - **Sensitivity:** the shared assembler calculates the prescribed sensitivity band only for a valid prescribed primary and records `sensitivity_status = ok | not_available | invalid_fit`; an unavailable/invalid sensitivity never blocks the primary, and manual analyses do not create one.
+  - **Saved results/export:** `utils.results_ui.render_saved_results` shows the session table and the mixed-config warning; `render_export_downloads` builds the summary/q CSV pair from saved snapshots only. Downloads are client-side and share one per-render UTC export ID.
   - Robustness knobs `q_width_max = 4`, `positive_q_only = False` are hardcoded at the top of `main()`.
-- `upload.py` — multi-file CSV uploader stored as DataFrames in `st.session_state.database` keyed by filename; selectbox + "Load file" sets `selected_file`; "Delete files" clears the database and bumps `uploader_key_version` to force a fresh uploader widget; loading a file resets `analysis_started` and `surrogate_test_run`. Original file bytes, SHA-256 hashes, participant/group metadata, and saved analysis results are not retained.
+- `upload.py` — multi-file CSV uploader stored as DataFrames in `st.session_state.database` keyed by filename; selectbox + "Load file" sets `selected_file`; "Delete files" clears the database and the separate original-byte hash store, then bumps `uploader_key_version` to force a fresh uploader widget; loading a file resets `analysis_started` and `surrogate_test_run`, never the saved-results collection. Each upload's original bytes are SHA-256 hashed and recorded in `pl.UPLOAD_METADATA_KEY` (`mfdfa_upload_metadata`) separately from the DataFrame. Participant/puzzle/group metadata are entered on the MF-DFA page and retained only inside explicit result snapshots.
 
 ### utils/pages_logic.py
 
-Shared UI helpers used by both analysis pages: session-state init (`session_checks`), file access (`file_check`), time-axis construction (`getting_time`), signal length display, fitting-range validity (`get_valid_fitting_range`, `valid_conditional_display`), the DFA default-band helper (`default_fit_start`: first lag ≥ 10, clamped to the slider maximum), the MF-DFA band rule (`longest_const_run`, `band_min_scale`, `band_start_index`, `band_rule_satisfied`, `lag_stop_default`, `fit_end_max_index`, `band_end_indices`, `band_span_ok`, `mf_band_rule`), short-input preflight (`mfdfa_input_status`, `mfdfa_input_guard`), exploratory/confirmatory state (`mf_band_display_state` with `can_show_curves`, `can_fit`, `can_show_full`), sidebar widgets (fOU / cascade parameters, DFA / MF-DFA parameters, band-mode/preset, fitting-range sliders, sampling rate, step, surrogate parameters, analysis/clear buttons), and plot wrappers (`raw_signal_plot`, `integrated_signal_plot`, `fluctuation_function_plot`, `fluctuation_mfdfa_plot`, `exploratory_fluctuation_plot`, `gen_hurst_plot`, `mass_exponent_plot`, `singularity_spectrum_plot`, `spectrum_statistics_plot`). The wrappers add Hungarian captions; the normal fitted wrappers delegate to `mfdfa_engine`, while `exploratory_fluctuation_plot` is an additive no-fit F(s) renderer for failed MF-DFA bands.
+Shared UI helpers used by both analysis pages: session-state init (`session_checks`), file access (`file_check`), upload metadata (`UPLOAD_METADATA_KEY`, `initialize_upload_metadata`, `uploaded_file_sha256`, `record_uploaded_file_sha256`, `clear_upload_metadata`), time-axis construction (`getting_time`), signal length display, fitting-range validity (`get_valid_fitting_range`, `valid_conditional_display`), the DFA default-band helper (`default_fit_start`: first lag ≥ 10, clamped to the slider maximum), the MF-DFA band rule (`longest_const_run`, `band_min_scale`, `band_start_index`, `band_rule_satisfied`, `lag_stop_default`, `fit_end_max_index`, `band_end_indices`, `band_span_ok`, `mf_band_rule`), short-input preflight (`mfdfa_input_status`, `mfdfa_input_guard`), exploratory/confirmatory state (`mf_band_display_state` with `can_show_curves`, `can_fit`, `can_show_full`), sidebar widgets (fOU / cascade parameters, DFA / MF-DFA parameters, band-mode/preset, fitting-range sliders, sampling rate, step, surrogate parameters, analysis/clear buttons), and plot wrappers (`raw_signal_plot`, `integrated_signal_plot`, `fluctuation_function_plot`, `fluctuation_mfdfa_plot`, `exploratory_fluctuation_plot`, `gen_hurst_plot`, `mass_exponent_plot`, `singularity_spectrum_plot`, `spectrum_statistics_plot`). The wrappers add Hungarian captions; the normal fitted wrappers delegate to `mfdfa_engine`, while `exploratory_fluctuation_plot` is an additive no-fit F(s) renderer for failed MF-DFA bands.
+
+### utils/results.py
+
+Pure result assembly that reuses the existing engine calculations and
+`utils.pages_logic` helpers; it does not render UI or manage saved-result
+state:
+
+- `assemble_mfdfa_result(signal, lag_mf, dfa_mf, q_list, band_rule, band_mode,
+  mfdfa_parameters, fit_start=None, fit_end=None, q_width_max=4,
+  positive_q_only=False, f_floor=0.0)` — active-band status/eligibility,
+  raw/robust spectrum metrics, h(2)/fit quality, input QC, band/config
+  provenance and `config_hash`, active q-rows, and the prescribed sensitivity
+  result (`ok | not_available | invalid_fit`) for a valid primary.
+- `signal_qc`, `band_summary`, `empty_metrics`, and `analysis_signal_sha256`.
+- Shuffle helpers: `empty_shuffle_summary`, `shuffle_binding`,
+  `shuffle_summary_matches`, `build_shuffle_summary`,
+  `failed_shuffle_summary`, and `with_shuffle_summary`.
+- `with_cascade_reference` — finite-q theoretical spectrum/widths and
+  relative errors; upload results leave these empty.
+
+### utils/results_ui.py
+
+Streamlit rendering and state for the results feature:
+
+- identity validation and `metadata_inputs` for upload results;
+- persistent shuffle state (`mfdfa_shuffle_summary`, `mfdfa_shuffle_notice`)
+  with stale invalidation notices;
+- saved-results state (`mfdfa_saved_results`), `render_save_action`,
+  `render_saved_results`, and the mixed-config warning;
+- `render_results_panel`, `render_shuffle_panel`, the detailed q-table,
+  cascade theory table, and sensitivity panel;
+- `render_export_downloads`: both client-side CSVs from saved snapshots,
+  Hungarian labels, a shared per-render export ID, `on_click="ignore"`, and a
+  header-only q CSV message when no q rows exist;
+- `legacy_spectrum_args` and `active_fit_arrays` adapters for the existing
+  plotting functions.
+
+### utils/snapshots.py
+
+Pure immutable snapshot builder and provenance:
+
+- `SNAPSHOT_SCHEMA_VERSION = "1"`.
+- `build_snapshot` deep-copies the shared result, sanitizes invalid-band
+  estimate/q/cascade/sensitivity/shuffle fields, requires valid upload
+  identity and original-file hash, requires cascade generation, and attaches
+  `result_id`, UTC timestamp, source file, original-file and analysis-signal
+  hashes, signal type, identity, display sampling rate, app revision,
+  software versions, config/band provenance, and the selected
+  `surrogate_binding` (including `not_run`; `None` for cascades).
+- `snapshot_key`, `is_duplicate_snapshot`, and `primary_config_hashes`.
+- `app_revision` uses `git rev-parse HEAD` with an `unknown` fallback.
+- Stale shuffle summaries are rejected against the current
+  signal/config/band binding before saving.
+
+### utils/csv_export.py
+
+Pure serialization of saved snapshots; no engine or Streamlit imports and no
+recomputation:
+
+- `new_export_id` (UTC `YYYYMMDDTHHMMSSZ`).
+- `build_export_bundle` returns `ExportBundle` with
+  `mfdfa_summary_<id>.csv`, `mfdfa_q_values_<id>.csv`, both UTF-8 byte
+  payloads, and row counts.
+- `SUMMARY_COLUMNS` (178 stable columns) and `Q_VALUE_COLUMNS` (11
+  long-format columns) are the documented schema constants.
+- Nested dicts are flattened with stable prefixes; unavailable values become
+  empty fields; finite floats use `repr` for exact round-trips; unsupported
+  nested cells raise.
+- The summary exports the canonical snapshot-level status/eligibility/
+  exclusion/config/version fields once, the sensitivity band as
+  `prescribed_sensitivity_band_*`, and the seven cascade width/error fields
+  (top-level `split_p` is the cascade parameter).
 
 ## 5. Relationships and data flow
 
-- `mfdfa_streamlit_start.py` registers the four pages via `st.navigation`; each page's `main()` reads sidebar parameters through `utils.pages_logic`, computes through `mfdfa_engine`, and renders through the engine's plotting functions.
-- **Upload flow:** `upload.py` → `st.session_state.database[filename]` → `selected_file` → `dfa.py`/`mf_dfa.py` read the DataFrame via `file_check()` → validation → 1-D float signal → MF-DFA pipeline → plots. `sampling_rate` (default 150 Hz) only builds the time axis (`getting_time`); no coordinate processing happens in the pages.
-- **Analysis gating and state:** `analysis_started` (set by "Analízis megkezdése", cleared by "Analízis törlése" or by loading a new file) controls whether uploaded analysis runs. `surrogate_test_run` (set by "Run surrogate test") triggers one computation and resets to `False`; its result is not retained. `utils.pages_logic.session_checks` initializes these two flags in the upload branch, while the cascade branch assigns the surrogate flag directly. Upload-related state (`database`, `selected_file`, `uploader_key_version`) is initialized separately in `pages/upload.py`.
+- `mfdfa_streamlit_start.py` registers the four pages via `st.navigation`; each page's `main()` reads sidebar parameters through `utils.pages_logic`, computes through `mfdfa_engine` (the MF-DFA page also through `utils.results`), and renders through the engine's plotting functions (the MF-DFA page also through `utils.results_ui`).
+- **Upload flow:** `upload.py` → `st.session_state.database[filename]` → `selected_file` → `dfa.py`/`mf_dfa.py` read the DataFrame via `file_check()` → validation → 1-D float signal → MF-DFA pipeline → shared result/plots. `sampling_rate` (default 150 Hz) only builds the time axis (`getting_time`); no coordinate processing happens in the pages. Each upload's original bytes are hashed into `mfdfa_upload_metadata`; saved snapshots carry that hash separately from the DataFrame.
+- **Analysis gating and state:** `analysis_started` (set by "Analízis megkezdése", cleared by "Analízis törlése" or by loading a new file) controls whether uploaded analysis runs. `surrogate_test_run` (set by "Run surrogate test") triggers one computation and resets to `False`; the resulting summary is persisted in `mfdfa_shuffle_summary` and invalidated when its signal/config/band/seed binding changes. `utils.pages_logic.session_checks` initializes these flags in the upload branch, while the cascade branch assigns the surrogate flag directly. Upload-related state (`database`, `selected_file`, `uploader_key_version`, `mfdfa_upload_metadata`) is initialized separately in `pages/upload.py`/`utils.pages_logic`. The MF-DFA page also owns `mfdfa_saved_results`; loading a file or clearing an analysis does not clear saved results.
 - **Monofractal pipeline:** `run_mfdfa` (full q grid) → `get_dfa` (q=2 column) → `fit_dfa_exponent` → F(s) plot with fit line, H and R² readout.
-- **Multifractal pipeline:** `run_mfdfa` → `longest_const_run` → `mf_band_rule` → active prescribed/manual band → `compute_hq` → `spectrum` → `spectrum_stats` (raw) + `spectrum_width_robust` (trimmed) → plots. If the rule fails (`start_ok`/`span_ok`) the page takes the no-fit exploratory branch: raw F(s) curves only, no h(q) fit, width, spectrum or surrogate. If the rule is available and the active slice is valid, valid manual bands remain exploratory and the primary band is confirmatory; the optional `shuffled_surrogate_test` receives the same active band. Cascade branch adds `cascade_theoretical_*` comparison. The IAAFT test (`iaaft_surrogate_test`) exists in the engine and harness but has no page wiring and is not used as inferential thesis evidence. The engine state was frozen on 2026-11-22 (protocol `validation/iaaft_protocol.json`, tag `v0.2-engine-frozen`); calibration is an optional deferred option, not part of the current results/CSV feature (`plan.md`).
+- **Multifractal pipeline:** `run_mfdfa` → `longest_const_run` → `mf_band_rule` → `utils.results.assemble_mfdfa_result` → results panel/plots. The assembler computes raw/robust metrics, h(2), QC, config hash, active q-rows, and the sensitivity band for a valid primary. Upload results add identity and a persistent shuffle summary (`shuffled_surrogate_test_details`, same active band); cascade results add `with_cascade_reference`. If the rule fails (`start_ok`/`span_ok`) the page takes the no-fit exploratory branch: raw F(s) curves only, no h(q) fit, width, spectrum or surrogate; such records can still be saved as invalid-band snapshots. Valid manual bands remain exploratory. The IAAFT test (`iaaft_surrogate_test`) exists in the engine and harness but has no page wiring and is not used as inferential thesis evidence. The engine state was frozen on 2026-11-22 (protocol `validation/iaaft_protocol.json`, tag `v0.2-engine-frozen`); calibration is an optional deferred option.
 - **Slope convention:** `fit_dfa_exponent(subtract_one=...)` — `True` for integrated/level signals (generated fOU; slope ≈ H+1), `False` for increment/noise-like signals (uploaded series; slope ≈ H).
 - **Effective q-grid:** requested and effective q counts differ. With the default `q_num=101`, floating-point filtering around zero leaves 99 values (negative side ends at −0.2, positive side starts at +0.1); `validation/q_grid.py` pins this and the `dfa_mf.shape[1] == len(q_list)` invariant. Downstream code must use returned `lag_mf`/`q_list`, not reconstructed widget grids.
-- **Result lifecycle:** there is currently no shared result/snapshot model, saved-result collection, or CSV serialization. The page computes spectrum summaries directly, and the sensitivity band is a displayed alternative range rather than a second calculated result.
+- **Result lifecycle:** the shared result is assembled once per analysis. Explicit save buttons call `utils.snapshots.build_snapshot`, which deep-copies the result and attaches `result_id`, UTC timestamp, source/hash, identity, app/software versions, config/band provenance, and the selected surrogate binding. Snapshots live in `mfdfa_saved_results` (session-only) and are immutable; unchanged content is idempotent through `snapshot_key`. Upload snapshots retain the selected `surrogate_binding` separately from execution-result fields, including `not_run` and failed-band cases. `utils.csv_export.build_export_bundle` reads only these snapshots and serializes the 178-column summary and 11-column q CSV; it performs no MF-DFA or surrogate recomputation. Invalid snapshots keep status/QC with empty estimates and no q rows; `not_run`, failed, unavailable sensitivity, and missing cascade theory remain distinguishable through statuses and empty values.
 
 ## 6. Entry points and validation
 
 - Application: `mfdfa_streamlit_start.py` — run with `.venv/bin/streamlit run mfdfa_streamlit_start.py`. Running a `pages/*.py` file directly bypasses the navigation sidebar.
-- Validation harness: 17 files under `validation/` — 13 runnable scripts plus the helpers `_common.py` (shared bootstrap), `_protocol.py` (frozen-protocol hashes), `_iaaft_ref.py` (independent IAAFT reimplementation), and the frozen `iaaft_protocol.json` — run individually (`.venv/bin/python validation/<script>.py`) or inspect for per-check thresholds. Each exits 0 on pass, 1 on fail. Import only compute-layer functions; never call plotting functions. `iaaft_phase0.py` requires external oracle fixtures and has an owner-approved waiver for experiments 3–6 in `docs/results/2026-12-02-band-rule.md`.
+- Validation harness: 22 files under `validation/` — 18 runnable scripts plus the helpers `_common.py` (shared bootstrap), `_protocol.py` (frozen-protocol hashes), `_iaaft_ref.py` (independent IAAFT reimplementation), and the frozen `iaaft_protocol.json` — run individually (`.venv/bin/python validation/<script>.py`) or inspect for per-check thresholds. Each exits 0 on pass, 1 on fail. Import only compute-layer functions; never call plotting functions. 17 runnable scripts are feasible in the current environment; `iaaft_phase0.py` requires external oracle fixtures and remains under the owner-approved waiver for experiments 3–6 in `docs/results/2026-12-02-band-rule.md`.
 - No CLI, no package build, no test entry points.
 
 ## 7. Testing
 
-The `validation/` harness (13 runnable scripts + `_common.py`, plus `_protocol.py`, `_iaaft_ref.py` and `iaaft_protocol.json` for the frozen protocol) exercises the app's own compute-layer functions against known ground truths: fGn (monofractal width baseline), binomial cascade (closed-form h(q)/τ(q)), and the installed MFDFA package vs an independent reference implementation. It also covers q-grid alignment, slope conventions, surrogate-test correctness, zero/constant-run hazard detection, the pre-specified MF-DFA band rule, and the no-fit exploratory state. Run as `.venv/bin/python validation/<script>.py`; all scripts exit 0 on pass, 1 on fail. At the 2026-12-02 acceptance, the 11 pre-feature standing scripts passed and the new `band_rule.py` passed separately; `iaaft_test.py` uses the approved environment-tolerant statistic comparison. `iaaft_phase0.py` is the thirteenth runnable script and has a recorded owner-approved waiver for the unavailable external oracle fixtures.
+The `validation/` harness (18 runnable scripts + `_common.py`, `_protocol.py`, `_iaaft_ref.py`, and `iaaft_protocol.json`) exercises the app's own compute-layer functions against known ground truths: fGn (monofractal width baseline), binomial cascade (closed-form h(q)/τ(q)), and the installed MFDFA package vs an independent reference implementation. It also covers q-grid alignment, slope conventions, surrogate-test correctness, zero/constant-run hazard detection, the pre-specified MF-DFA band rule, and the no-fit exploratory state. The accepted results feature adds `results_model.py` (37 checks), `shuffle_results.py` (17), `snapshots.py` (22), `results_ui.py` (61 focused AppTest checks), and `export.py` (53). At the 2026-12-09 feature acceptance, all 17 feasible runnable scripts passed, the new export/UI/test modules had 0 typecheck errors, and the full documented command remained at the 19-error baseline. `iaaft_phase0.py` is the 18th runnable script and remains under the owner-approved waiver for unavailable external oracle fixtures. At the 2026-12-02 band-rule acceptance, the 11 pre-feature standing scripts passed and `band_rule.py` passed separately; `iaaft_test.py` uses the approved environment-tolerant statistic comparison.
 
 **Fixture grids are intentionally different:** `validation/_common.py:standard_run` uses the frozen protocol (40 lags from log10 = 1.0 and protocol fit indices), while `validation/default_fit_band.py:app_mf`/`app_mf_band` reproduces the interactive app's 100-lag default grid and `mf_band_rule`. UI/result checks must not silently substitute one for the other.
 
 There is no test framework, no CI, no pre-commit hooks. `basedpyright` is available for manual typechecking: `.venv/bin/basedpyright mfdfa_engine.py pages/ validation/`.
+
+### MF-DFA results UI and reproducible CSV export (accepted 2026-12-09)
+
+- **Status:** Accepted; archived at
+  `docs/completed-features/2026-12-09-mf-dfa-results-ui-and-reproducible-csv-export.md`.
+  Reviews: `docs/reviews/2026-12-07-mfdfa-result-model.md`,
+  `docs/reviews/2026-12-07-mfdfa-result-model-followup.md`,
+  `docs/reviews/2026-12-08-mfdfa-results-ui.md`,
+  `docs/reviews/2026-12-08-mfdfa-results-ui-followup.md`,
+  `docs/reviews/2026-12-08-shuffle-results-lifecycle.md`,
+  `docs/reviews/2026-12-08-session-result-snapshots.md`,
+  `docs/reviews/2026-12-08-session-result-snapshots-followup.md`, and
+  `docs/reviews/2026-12-09-mfdfa-csv-export.md`.
+- **Delivered:** shared result model and sensitivity analysis; results/
+  identity UI; detailed shuffle summary and lifecycle; immutable session
+  snapshots with provenance; client-side summary and q-level CSV export.
+- **Verification:** 37 result-model and 25 UI checks (Sub-features 1–2);
+  17 shuffle and 36 UI checks (Sub-feature 3); 22 snapshot and 52 UI checks
+  (Sub-feature 4); 53 export and 61 UI checks (Sub-feature 5); all 17 feasible
+  validation scripts passed; the new modules had 0 typecheck errors and the
+  documented full command remained at the 19-error baseline.
+  `validation/iaaft_phase0.py` was not run under the external-oracle waiver.
+- **Numerical freeze:** numerical algorithms and
+  `validation/iaaft_protocol.json` are unchanged; the only engine change is
+  the explicitly scoped additive shuffle-details interface
+  (`shuffled_surrogate_test_details`, details return, and the
+  `_shuffle_generate` helper extraction), with seeded shuffle/IAAFT pins
+  unchanged. No dependency changes; IAAFT remains deferred and out of scope.
 
 ### Pre-specified MF-DFA fit band (accepted 2026-12-02)
 
@@ -193,11 +304,14 @@ There is no test framework, no CI, no pre-commit hooks. `basedpyright` is availa
 - The frozen protocol `validation/iaaft_protocol.json` is the source of truth for reported numbers; the app's widget defaults differ and are recorded in its `app_defaults` section. Every experiment writes a dated, hash-stamped record under `docs/results/`.
 - q≈0 is excluded by construction (`run_mfdfa` drops `|q| <= 0.1`; the q-range widgets cannot produce 0 either). With default `q_num=101`, the effective grid is 99 values; always use the returned q array and its matching `dfa_mf` columns.
 - Dependencies are fully pinned; environment rebuilt via `uv pip sync requirements.txt`.
+- Saved results are session-only and immutable; CSV export reads only those snapshots, never the live result. The two schemas are pinned by `utils/csv_export.SUMMARY_COLUMNS`/`Q_VALUE_COLUMNS` and `validation/export.py`; keep them stable for downstream analysis.
+- Upload snapshots retain the selected surrogate binding separately from the execution-result fields; `not_run` never fabricates numerical test values.
 
 ## Uncertainties
 
 - The purpose of the `t_final ** H` amplitude scaling inside `generate_fou` is not documented in the code; it is reproduced as-is above without interpreting it.
 - The default 150 Hz sampling rate is only a display assumption for uploaded series; the code does not verify it against the actual data.
+- Snapshot `app_revision` records `git rev-parse HEAD`; uncommitted working-tree changes are not represented. This is a documented provenance limitation.
 
 ## Literature corpus (`docs/papers/`)
 

@@ -3,6 +3,7 @@
 AppTest uses controlled positive F(q,s) arrays so the probes exercise UI/state
 without re-running the MFDFA package or relying on participant data.
 """
+import re
 import sys
 from pathlib import Path
 from typing import cast
@@ -13,6 +14,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from streamlit.testing.v1 import AppTest  # noqa: E402
 from validation._common import Check, engine, print_header  # noqa: E402
+from utils import csv_export as ce  # noqa: E402
 from utils import results as rr  # noqa: E402
 from utils import results_ui as rui  # noqa: E402
 from utils import pages_logic as pl  # noqa: E402
@@ -35,6 +37,23 @@ def click_save(at):
     if button.disabled:
         raise AssertionError("save button is disabled")
     button.click().run()
+
+
+def export_buttons(at):
+    return list(at.get("download_button"))
+
+
+def export_caption(at) -> str:
+    for element in at.caption:
+        text = str(element.value)
+        if "Export azonosító" in text:
+            return text
+    return ""
+
+
+_EXPORT_PAIR_RE = re.compile(
+    r"mfdfa_(summary|q_values)_([0-9]{8}T[0-9]{6}Z)\.csv"
+)
 
 
 def fake_run_mfdfa(y, lag_start, lag_stop, lag_num, q_start, q_stop, q_num,
@@ -274,6 +293,9 @@ def main() -> None:
     c.ok("AppTest upload: shuffle panel starts in the not-run state",
          rendered["shuffle_status"] == "not_run"
          and any("még nem futott" in text for text in text_values(at)))
+    c.ok("AppTest export: no downloads before a save",
+         not export_buttons(at)
+         and "CSV letöltése" not in subheaders(at))
 
     # --- Manual band remains visibly exploratory ---
     at, seen = run_app(manual=True)
@@ -447,7 +469,25 @@ def main() -> None:
                      for text in text_values(at)))
 
     # --- Sub-feature 4: explicit snapshots and saved-results table ---
-    at, seen = run_app(save_result=True, rerun_after_save=True)
+    captured_downloads = []
+    original_download_button = rui.st.download_button
+
+    def capture_download(label, **kwargs):
+        captured_downloads.append({
+            "label": label,
+            "data": kwargs.get("data"),
+            "file_name": kwargs.get("file_name"),
+            "mime": kwargs.get("mime"),
+            "key": kwargs.get("key"),
+            "on_click": kwargs.get("on_click"),
+        })
+        return original_download_button(label, **kwargs)
+
+    setattr(rui.st, "download_button", capture_download)
+    try:
+        at, seen = run_app(save_result=True, rerun_after_save=True)
+    finally:
+        setattr(rui.st, "download_button", original_download_button)
     saved = at.session_state[rui.SAVED_RESULTS_KEY]
     snapshot = saved[0]
     c.ok("AppTest snapshot: explicit save persists one upload record",
@@ -482,6 +522,61 @@ def main() -> None:
          and snapshot["analysis_result"]["shuffle_n_requested"] is None
          and snapshot["analysis_result"]["shuffle_seed"] is None
          and snapshot["analysis_result"]["shuffle_binding"] is None)
+    buttons = export_buttons(at)
+    c.ok("AppTest export: save action exposes two CSV downloads",
+         "CSV letöltése" in subheaders(at)
+         and len(buttons) == 2
+         and {button.proto.label for button in buttons}
+         == {"Összefoglaló (CSV)", "q-értékek (CSV)"}
+         and all(button.proto.ignore_rerun for button in buttons)
+         and all(button.proto.url.endswith(".csv") for button in buttons),
+         f"buttons={len(buttons)}")
+    caption = export_caption(at)
+    pairs = _EXPORT_PAIR_RE.findall(caption)
+    c.ok("AppTest export: caption shows a shared summary/q filename pair",
+         len(pairs) == 2
+         and {kind for kind, _ in pairs} == {"summary", "q_values"}
+         and len({stamp for _, stamp in pairs}) == 1,
+         caption)
+    expected_q_count = len(snapshot["analysis_result"]["q_rows"])
+    c.ok("AppTest export: summary and q row counts are visible",
+         any(
+             f"Összefoglaló: 1 sor; q-értékek: {expected_q_count} sor."
+             in text
+             for text in text_values(at)
+         ),
+         f"q_rows={expected_q_count}")
+    captured_by_key = {
+        str(item["key"]): item for item in captured_downloads
+    }
+    summary_capture = captured_by_key.get("mfdfa_download_summary")
+    q_capture = captured_by_key.get("mfdfa_download_q_values")
+    export_id = ""
+    if summary_capture is not None and isinstance(
+        summary_capture["file_name"], str
+    ):
+        export_id = summary_capture["file_name"][
+            len("mfdfa_summary_"):-len(".csv")
+        ]
+    expected_bundle = (
+        ce.build_export_bundle(saved, export_id=export_id)
+        if export_id else None
+    )
+    c.ok("AppTest export: UI passes the exact bundle bytes and filenames",
+         summary_capture is not None
+         and q_capture is not None
+         and expected_bundle is not None
+         and summary_capture["data"] == expected_bundle.summary_csv
+         and q_capture["data"] == expected_bundle.q_values_csv
+         and summary_capture["file_name"]
+         == expected_bundle.summary_filename
+         and q_capture["file_name"] == expected_bundle.q_values_filename
+         and summary_capture["mime"] == "text/csv"
+         and q_capture["mime"] == "text/csv"
+         and summary_capture["on_click"] == "ignore"
+         and q_capture["on_click"] == "ignore"
+         and summary_capture["label"] == "Összefoglaló (CSV)"
+         and q_capture["label"] == "q-értékek (CSV)")
 
     at, seen = run_app(
         save_result=True,
@@ -539,6 +634,16 @@ def main() -> None:
          and saved[0]["config_hash"] != saved[1]["config_hash"])
     c.ok("AppTest snapshot: mixed primary configurations warn",
          any("config_hash" in element.value for element in at.warning))
+    expected_q_count = sum(
+        len(item["analysis_result"]["q_rows"]) for item in saved
+    )
+    c.ok("AppTest export: two saved results are counted",
+         any(
+             f"Összefoglaló: 2 sor; q-értékek: {expected_q_count} sor."
+             in text
+             for text in text_values(at)
+         ),
+         f"q_rows={expected_q_count}")
 
     at, seen = run_app(
         save_result=True,
@@ -596,6 +701,13 @@ def main() -> None:
          and saved[0]["analysis_result"]["shuffle_status"] == "not_run"
          and saved[0]["analysis_result"]["shuffle_n_requested"] is None
          and saved[0]["analysis_result"]["shuffle_seed"] is None)
+    buttons = export_buttons(at)
+    c.ok("AppTest export: invalid-band save remains exportable",
+         len(buttons) == 2
+         and any("q-értékek: 0 sor" in text for text in text_values(at))
+         and any("nem tartozik exportálható q-érték sor" in text
+                 for text in text_values(at)),
+         f"buttons={len(buttons)}")
 
     at, seen = run_app(generated=True, save_result=True)
     saved = at.session_state[rui.SAVED_RESULTS_KEY]
@@ -609,6 +721,9 @@ def main() -> None:
          and saved[0]["generation_seed"] == 0
          and saved[0]["participant_id"] is None
          and saved[0]["surrogate_binding"] is None)
+    c.ok("AppTest export: cascade save remains exportable",
+         len(export_buttons(at)) == 2
+         and any("Összefoglaló: 1 sor" in text for text in text_values(at)))
 
     def change_seed_after_surrogate(app):
         for element in app.number_input:
@@ -631,6 +746,16 @@ def main() -> None:
          and saved[0]["surrogate_binding"]["seed"] == 1
          and saved[0]["analysis_result"]["shuffle_n_requested"] is None
          and saved[0]["analysis_result"]["shuffle_seed"] is None)
+
+    at = AppTest.from_file(str(PAGE))
+    at.session_state[rui.SAVED_RESULTS_KEY] = [{"result_id": "res_bad"}]
+    at.run()
+    c.ok("AppTest export: malformed snapshot fails gracefully",
+         len(at.exception) == 0
+         and any("Az export nem készíthető el" in element.value
+                 for element in at.error)
+         and not export_buttons(at),
+         str(at.exception))
 
     c.finish()
 

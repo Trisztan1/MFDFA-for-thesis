@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from utils import csv_export
 from utils import snapshots as snapshots
 
 
@@ -237,6 +238,59 @@ def render_saved_results() -> None:
             "Figyelem: az elsődleges elemzésre alkalmas mentett eredmények "
             "eltérő config_hash értékkel rendelkeznek. Ezeket nem szabad "
             "automatikusan összevonni."
+        )
+
+
+def render_export_downloads() -> None:
+    """Render the client-side summary and q-level CSV downloads."""
+    saved = get_saved_results()
+    if not saved:
+        return
+
+    try:
+        bundle = csv_export.build_export_bundle(saved)
+    except (ValueError, TypeError) as exc:
+        st.error(f"Az export nem készíthető el: {exc}")
+        return
+
+    st.subheader("CSV letöltése")
+    st.caption(
+        f"Export azonosító: `{bundle.export_id}`. "
+        f"Fájlok: `{bundle.summary_filename}`, "
+        f"`{bundle.q_values_filename}`. "
+        "A letöltés a mentett pillanatképekből készül, újraszámítás nélkül."
+    )
+    summary_col, q_values_col = st.columns(2)
+    with summary_col:
+        st.download_button(
+            "Összefoglaló (CSV)",
+            data=bundle.summary_csv,
+            file_name=bundle.summary_filename,
+            mime="text/csv",
+            key="mfdfa_download_summary",
+            help=(
+                "Egy sor mentett eredményenként; a részletes q-értékek "
+                "a másik fájlban vannak."
+            ),
+            on_click="ignore",
+        )
+    with q_values_col:
+        st.download_button(
+            "q-értékek (CSV)",
+            data=bundle.q_values_csv,
+            file_name=bundle.q_values_filename,
+            mime="text/csv",
+            key="mfdfa_download_q_values",
+            help="Hosszú formátum: egy sor result_id × sáv × q.",
+            on_click="ignore",
+        )
+    st.caption(
+        f"Összefoglaló: {bundle.summary_row_count} sor; "
+        f"q-értékek: {bundle.q_value_row_count} sor."
+    )
+    if bundle.q_value_row_count == 0:
+        st.info(
+            "A mentett eredményekhez nem tartozik exportálható q-érték sor."
         )
 
 

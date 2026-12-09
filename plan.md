@@ -6,7 +6,7 @@
   The thesis primary analysis is the robust MF-DFA width comparison. IAAFT
   calibration will not be implemented now; Phase 0's limitation remains the
   documented evidence. IAAFT p-values are excluded from the thesis inferential
-  claims and from the current results UI/CSV feature. The shuffle test is a
+  claims and from the completed results UI/CSV feature. The shuffle test is a
   secondary check for temporal organisation beyond the value distribution, not
   proof of nonlinearity. Calibration remains an optional future option if a
   nonlinearity claim is later required; no calibration or IAAFT UI work is
@@ -14,6 +14,33 @@
 
 ## Completed
 
+- **2026-12-09 — MF-DFA results UI and reproducible CSV export.**
+  Archived: `docs/completed-features/2026-12-09-mf-dfa-results-ui-and-reproducible-csv-export.md`.
+  Reviews: `docs/reviews/2026-12-07-mfdfa-result-model.md`,
+  `docs/reviews/2026-12-07-mfdfa-result-model-followup.md`,
+  `docs/reviews/2026-12-08-mfdfa-results-ui.md`,
+  `docs/reviews/2026-12-08-mfdfa-results-ui-followup.md`,
+  `docs/reviews/2026-12-08-shuffle-results-lifecycle.md`,
+  `docs/reviews/2026-12-08-session-result-snapshots.md`,
+  `docs/reviews/2026-12-08-session-result-snapshots-followup.md`, and
+  `docs/reviews/2026-12-09-mfdfa-csv-export.md`.
+  Delivers the shared MF-DFA result model and sensitivity analysis, the
+  results/identity UI, the detailed shuffle-results lifecycle, immutable
+  session snapshots with provenance, and the client-side summary/q-level CSV
+  export. Sub-features 1–4 were accepted 2026-12-08; Sub-feature 5 was accepted
+  2026-12-09.
+  Verification: 37 result-model and 25 UI checks (Sub-features 1–2); 17
+  shuffle and 36 UI checks (Sub-feature 3); 22 snapshot and 52 UI checks
+  (Sub-feature 4); 53 export and 61 UI checks (Sub-feature 5); all 17 feasible
+  validation scripts passed; the new export/UI/test modules had 0 typecheck
+  errors and the documented full command remained at the 19-error baseline.
+  `validation/iaaft_phase0.py` was not run because its external oracle fixtures
+  are absent (owner-approved waiver). Numerical algorithms and
+  `validation/iaaft_protocol.json` are unchanged; the only engine change is
+  the explicitly scoped additive shuffle-details interface
+  (`shuffled_surrogate_test_details`, details return, and the
+  `_shuffle_generate` helper extraction), with seeded shuffle/IAAFT pins
+  unchanged. No dependency changes; IAAFT remains deferred and out of scope.
 - **2026-12-02 — Pre-specified MF-DFA fit band.**
   Archived: `docs/completed-features/2026-12-02-pre-specified-mf-dfa-fit-band.md`.
   Results: `docs/results/2026-12-02-band-rule.md`.
@@ -68,33 +95,7 @@
 
 ## In progress
 
-- **MF-DFA results UI and CSV export** — implementation in progress;
-  specified in `feature.md` (2026-12-06). Sub-features 1–4 were accepted
-  (2026-12-08); Sub-feature 5 is next and requires its own explicit
-  `/implement` approval. The specification defines the displayed result
-  values, summary and q-level CSV schemas, band/parameter/seed provenance,
-  download filenames, and export tests. It excludes IAAFT; calibration is a
-  deferred option below.
-  - Reviews: `docs/reviews/2026-12-07-mfdfa-result-model.md`,
-    `docs/reviews/2026-12-07-mfdfa-result-model-followup.md`,
-    `docs/reviews/2026-12-08-mfdfa-results-ui.md`,
-    `docs/reviews/2026-12-08-mfdfa-results-ui-followup.md`,
-    `docs/reviews/2026-12-08-shuffle-results-lifecycle.md`,
-    `docs/reviews/2026-12-08-session-result-snapshots.md`,
-    `docs/reviews/2026-12-08-session-result-snapshots-followup.md`.
-  - Verification: 37 result-model checks and 25 UI checks passed for
-    Sub-features 1–2; relevant numerical and unstubbed AppTest checks passed;
-    typecheck remained at the 19-error baseline. Sub-feature 3 verification:
-    `validation/shuffle_results.py` 17 checks and `validation/results_ui.py`
-    36 checks passed; seeded shuffle/IAAFT pins unchanged; all 15 feasible
-    validation scripts passed. Sub-feature 4 verification:
-    `validation/snapshots.py` 22 checks and `validation/results_ui.py`
-    52 checks passed, including pre-run/failed-band surrogate provenance;
-    all 16 feasible validation scripts passed; typecheck remained at the
-    19-error baseline. The follow-up review recommends acceptance.
-    `validation/iaaft_phase0.py` was not run because its external oracle
-    fixtures are absent (owner-approved waiver). Sub-feature 5 remains open;
-    the overall feature is not complete.
+No active feature. `feature.md` is empty and ready for the next feature.
 
 ## Deferred options (no implementation planned)
 
@@ -200,8 +201,9 @@
   reliability panel and the A+C interpretation rule from the calibration
   option (Tier 1 is IAAFT-independent; Tier 2 activates with the IAAFT run).
   Load the `developing-with-streamlit` skill (see AGENTS.md). CSV export is
-  part of the specified results UI/export feature above, not this deferred
-  option.
+  part of the completed results UI/export feature
+  (`docs/completed-features/2026-12-09-mf-dfa-results-ui-and-reproducible-csv-export.md`),
+  not this deferred option.
 
 ## Upstream (gaze_processor project — separate repository)
 
