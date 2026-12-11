@@ -1,9 +1,11 @@
 """Frozen analysis protocol: loading, validation, and provenance hashes.
 
-The protocol (``iaaft_protocol.json``) is the source of truth for every
-number reported in the thesis and for all IAAFT calibration results; the
-interactive app's widget defaults differ and are recorded inside it
-(``app_defaults``).
+The protocol (``iaaft_protocol.json``) is the source of truth for the thesis
+MF-DFA band and for all IAAFT calibration results. The app's pre-specified
+band is the thesis protocol; manual-band analyses remain exploratory. The
+top-level ``lag_grid``/``fit_band``/IAAFT fields are frozen harness and
+calibration settings, not the thesis batch grid. The interactive app's
+remaining widget defaults are recorded under ``app_defaults``.
 """
 import hashlib
 import json

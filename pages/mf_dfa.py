@@ -2,9 +2,13 @@ import numpy as np
 import streamlit as st
 import mfdfa_engine
 from utils import pages_logic as pl
+from utils import pipeline
 from utils import results as rr
 from utils import results_ui as rui
 from utils import snapshots as rs
+
+
+MANUAL_CLEAR_CONFIRM_KEY = "mfdfa_manual_clear_confirm"
 
 
 def main():
@@ -20,7 +24,7 @@ def main():
     )
 
     rui.initialize_shuffle_state()
-    rui.initialize_saved_results_state()
+    rui.initialize_manual_results_state()
 
     st.title("It tudod megnézni az adatod ***Multifraktál*** jellegét")
 
@@ -38,19 +42,15 @@ def main():
         N = len(measure)
         pl.mfdfa_input_guard(N)
         lag_start, lag_stop, lag_num, q_start, q_stop, q_num, order = pl.sidebar_mfdfa_parameters(N)
-        # gettind lag_mf, dfa_mf and q_list
-        lag_mf, dfa_mf, q_list = mfdfa_engine.run_mfdfa(measure, lag_start=lag_start, lag_stop=lag_stop, lag_num=lag_num, q_start=q_start, q_stop=q_stop, q_num=q_num, order=order)
-        longest_run = pl.longest_const_run(measure)
-        fit_start, fit_end, band_rule, band_mode = pl.sidebar_fitting_rane_mf(lag_mf, longest_run, N)
         mfdfa_parameters = (lag_start, lag_stop, lag_num, q_start, q_stop, q_num, order)
-        result = rr.assemble_mfdfa_result(
-            signal=measure,
-            lag_mf=lag_mf,
-            dfa_mf=dfa_mf,
-            q_list=q_list,
-            band_rule=band_rule,
-            band_mode=band_mode,
-            mfdfa_parameters=mfdfa_parameters,
+        prepared = pipeline.prepare_analysis(measure, mfdfa_parameters)
+        lag_mf, dfa_mf, q_list = prepared.lag_mf, prepared.dfa_mf, prepared.q_list
+        fit_start, fit_end, band_rule, band_mode = pl.sidebar_fitting_rane_mf(
+            lag_mf, prepared.longest_run, N
+        )
+        result = pipeline.assemble_analysis(
+            prepared,
+            band_mode,
             fit_start=fit_start,
             fit_end=fit_end,
             q_width_max=q_width_max,
@@ -130,6 +130,7 @@ def main():
                 if display["can_show_full"] else "Hibás sáv mentése"
             ),
             key="mfdfa_save_cascade",
+            results_key=rui.MANUAL_RESULTS_KEY,
         )
 
     else:
@@ -167,17 +168,14 @@ def main():
                 lag_start, lag_stop, lag_num, q_start, q_stop, q_num, order = pl.sidebar_mfdfa_parameters(N)
                 # mfdfa_parameters will be used in the surrogate function from the engine modul
                 mfdfa_parameters = (lag_start, lag_stop, lag_num, q_start, q_stop, q_num, order)
-                lag_mf, dfa_mf, q_list = mfdfa_engine.run_mfdfa(signal, lag_start=lag_start, lag_stop=lag_stop, lag_num=lag_num, q_start=q_start, q_stop=q_stop, q_num=q_num, order=order)
-                longest_run = pl.longest_const_run(signal)
-                fit_start, fit_end, band_rule, band_mode = pl.sidebar_fitting_rane_mf(lag_mf, longest_run, N)
-                result = rr.assemble_mfdfa_result(
-                    signal=signal,
-                    lag_mf=lag_mf,
-                    dfa_mf=dfa_mf,
-                    q_list=q_list,
-                    band_rule=band_rule,
-                    band_mode=band_mode,
-                    mfdfa_parameters=mfdfa_parameters,
+                prepared = pipeline.prepare_analysis(signal, mfdfa_parameters)
+                lag_mf, dfa_mf, q_list = prepared.lag_mf, prepared.dfa_mf, prepared.q_list
+                fit_start, fit_end, band_rule, band_mode = pl.sidebar_fitting_rane_mf(
+                    lag_mf, prepared.longest_run, N
+                )
+                result = pipeline.assemble_analysis(
+                    prepared,
+                    band_mode,
                     fit_start=fit_start,
                     fit_end=fit_end,
                     q_width_max=q_width_max,
@@ -185,7 +183,8 @@ def main():
                     f_floor=0.0,
                 )
                 result["signal_type"] = "upload"
-                result["identity"] = rui.metadata_inputs()
+                identity, hardness = rui.metadata_inputs()
+                result["identity"] = identity
                 display = pl.mf_band_display_state(
                     band_rule, fit_start, fit_end, result["fit_valid"]
                 )
@@ -290,6 +289,7 @@ def main():
                         display_sampling_rate_hz=sampling_rate,
                         cascade_generation=None,
                         current_shuffle_binding=binding,
+                        puzzle_hardness=hardness,
                     )
 
                 disabled_reason = None
@@ -303,6 +303,10 @@ def main():
                         "A feltöltött fájl eredeti hash-e nem érhető el; "
                         "töltsd fel újra a fájlt."
                     )
+                elif hardness is None:
+                    disabled_reason = (
+                        "A mentéshez válassz feladvány-nehézséget."
+                    )
 
                 rui.render_save_action(
                     build_upload_snapshot,
@@ -310,6 +314,7 @@ def main():
                         not metadata_valid
                         or input_file_sha256 is None
                         or not source_file
+                        or hardness is None
                     ),
                     label=(
                         "Eredmény mentése"
@@ -317,14 +322,44 @@ def main():
                     ),
                     key="mfdfa_save_upload",
                     disabled_reason=disabled_reason,
+                    results_key=rui.MANUAL_RESULTS_KEY,
                 )
 
         else:
             st.warning("Még nem töltöttél fel semmit.")
 
-    rui.render_saved_results()
-    rui.render_export_downloads()
+    manual_saved = rui.get_results(rui.MANUAL_RESULTS_KEY)
+    rui.render_saved_results(
+        manual_saved,
+        results_key=rui.MANUAL_RESULTS_KEY,
+        show_mixed_config_warning=False,
+    )
+    rui.render_export_downloads(
+        manual_saved,
+        results_key=rui.MANUAL_RESULTS_KEY,
+        filename_prefix="manual_",
+    )
+    render_manual_clear(manual_saved)
 
+
+def clear_manual_collection():
+    st.session_state[rui.MANUAL_RESULTS_KEY] = []
+    st.session_state[MANUAL_CLEAR_CONFIRM_KEY] = False
+
+
+def render_manual_clear(saved):
+    st.markdown("**Kézi gyűjtemény törlése**")
+    confirmed = st.checkbox(
+        "Megerősítem a teljes kézi gyűjtemény törlését",
+        key=MANUAL_CLEAR_CONFIRM_KEY,
+        disabled=not saved,
+    )
+    st.button(
+        "Kézi gyűjtemény törlése",
+        key="mfdfa_manual_clear",
+        disabled=not saved or not confirmed,
+        on_click=clear_manual_collection,
+    )
 
 
 if __name__ == "__main__":

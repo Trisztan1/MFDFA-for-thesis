@@ -26,7 +26,11 @@ _RESULT_STATUS_LABELS = {
 
 SHUFFLE_STATE_KEY = "mfdfa_shuffle_summary"
 SHUFFLE_NOTICE_KEY = "mfdfa_shuffle_notice"
-SAVED_RESULTS_KEY = "mfdfa_saved_results"
+THESIS_RESULTS_KEY = "mfdfa_saved_results"
+SAVED_RESULTS_KEY = THESIS_RESULTS_KEY  # backward-compatible alias
+MANUAL_RESULTS_KEY = "mfdfa_manual_results"
+MANUAL_HARDNESS_KEY = "mfdfa_manual_puzzle_hardness"
+MANUAL_HARDNESS_FILE_KEY = "mfdfa_manual_hardness_file"
 SHUFFLE_STALE_NOTICE = (
     "A korábbi surrogate eredmény a beállítások változása miatt "
     "érvénytelenítve lett."
@@ -74,8 +78,8 @@ def validate_identity_metadata(
     }
 
 
-def metadata_inputs() -> dict[str, Any]:
-    """Collect uploaded-result identity in the main area, with validation."""
+def metadata_inputs() -> tuple[dict[str, Any], str | None]:
+    """Collect uploaded-result identity and the explicit manual hardness."""
     st.subheader("Az elemzés azonosítói")
     participant_col, puzzle_col, group_col = st.columns(3)
     with participant_col:
@@ -101,18 +105,47 @@ def metadata_inputs() -> dict[str, Any]:
             key="mfdfa_group_label",
         )
 
+    selected_file = st.session_state.get("selected_file")
+    if st.session_state.get(MANUAL_HARDNESS_FILE_KEY) != selected_file:
+        st.session_state[MANUAL_HARDNESS_FILE_KEY] = selected_file
+        st.session_state[MANUAL_HARDNESS_KEY] = None
+
+    hardness = st.selectbox(
+        "Feladvány nehézsége",
+        options=snapshots.PUZZLE_HARDNESS_LABELS,
+        index=None,
+        placeholder="Válassz nehézséget",
+        key=MANUAL_HARDNESS_KEY,
+        help=(
+            "A kézi gyűjteményben a nehézséget kifejezetten ki kell "
+            "választani; a feladványsorszám csak javaslatot ad."
+        ),
+    )
+    implied = snapshots.puzzle_hardness(puzzle_order)
+    if implied is not None:
+        st.caption(
+            f"A feladványsorszám alapján javasolt nehézség: {implied}. "
+            "A kiválasztás ettől független."
+        )
+
     try:
         identity = validate_identity_metadata(
             participant_id, puzzle_order, group_label
         )
     except ValueError as exc:
         st.error(str(exc))
-        return {"signal_type": "upload", "metadata_valid": False}
-    return {
-        **identity,
-        "signal_type": "upload",
-        "metadata_valid": True,
-    }
+        return (
+            {"signal_type": "upload", "metadata_valid": False},
+            hardness,
+        )
+    return (
+        {
+            **identity,
+            "signal_type": "upload",
+            "metadata_valid": True,
+        },
+        hardness,
+    )
 
 
 def initialize_shuffle_state() -> None:
@@ -142,22 +175,39 @@ def pop_shuffle_notice() -> str | None:
     return notice if isinstance(notice, str) else None
 
 
-def initialize_saved_results_state() -> None:
-    saved = st.session_state.setdefault(SAVED_RESULTS_KEY, [])
+def initialize_results_state(key: str = THESIS_RESULTS_KEY) -> None:
+    saved = st.session_state.setdefault(key, [])
     if not isinstance(saved, list):
-        st.session_state[SAVED_RESULTS_KEY] = []
+        st.session_state[key] = []
 
 
-def get_saved_results() -> list[dict[str, Any]]:
-    saved = st.session_state.get(SAVED_RESULTS_KEY)
+def initialize_saved_results_state() -> None:
+    """Initialize the thesis collection (batch-owned)."""
+    initialize_results_state(THESIS_RESULTS_KEY)
+
+
+def initialize_manual_results_state() -> None:
+    """Initialize the manual collection (MF-DFA page-owned)."""
+    initialize_results_state(MANUAL_RESULTS_KEY)
+
+
+def get_results(key: str = THESIS_RESULTS_KEY) -> list[dict[str, Any]]:
+    saved = st.session_state.get(key)
     return saved if isinstance(saved, list) else []
 
 
-def append_saved_result(snapshot: dict[str, Any]) -> tuple[bool, str]:
-    saved = st.session_state.setdefault(SAVED_RESULTS_KEY, [])
+def get_saved_results() -> list[dict[str, Any]]:
+    """Return the thesis collection (backward-compatible name)."""
+    return get_results(THESIS_RESULTS_KEY)
+
+
+def append_result(
+    snapshot: dict[str, Any], key: str = THESIS_RESULTS_KEY
+) -> tuple[bool, str]:
+    saved = st.session_state.setdefault(key, [])
     if not isinstance(saved, list):
         saved = []
-        st.session_state[SAVED_RESULTS_KEY] = saved
+        st.session_state[key] = saved
 
     if snapshots.is_duplicate_snapshot(snapshot, saved):
         existing = next(
@@ -173,6 +223,11 @@ def append_saved_result(snapshot: dict[str, Any]) -> tuple[bool, str]:
     return True, str(snapshot.get("result_id") or "")
 
 
+def append_saved_result(snapshot: dict[str, Any]) -> tuple[bool, str]:
+    """Append to the thesis collection (backward-compatible name)."""
+    return append_result(snapshot, THESIS_RESULTS_KEY)
+
+
 def render_save_action(
     build_snapshot: Callable[[], dict[str, Any]],
     *,
@@ -180,6 +235,7 @@ def render_save_action(
     label: str,
     key: str,
     disabled_reason: str | None = None,
+    results_key: str = THESIS_RESULTS_KEY,
 ) -> None:
     if disabled and disabled_reason:
         st.caption(disabled_reason)
@@ -189,25 +245,34 @@ def render_save_action(
         except ValueError as exc:
             st.error(str(exc))
             return
-        added, result_id = append_saved_result(snapshot)
+        added, result_id = append_result(snapshot, results_key)
         if added:
             st.success(f"Eredmény mentve: {result_id}")
         else:
             st.info(f"Ez az eredmény már mentve van: {result_id}")
 
 
-def render_saved_results() -> None:
-    saved = get_saved_results()
+def render_saved_results(
+    saved: list[dict[str, Any]] | None = None,
+    *,
+    results_key: str = THESIS_RESULTS_KEY,
+    title: str = "Mentett eredmények",
+    show_participant_breakdown: bool = False,
+    show_mixed_config_warning: bool = True,
+) -> None:
+    if saved is None:
+        saved = get_results(results_key)
     if not saved:
         return
 
-    st.subheader("Mentett eredmények")
+    st.subheader(title)
     rows = []
     for snapshot in saved:
         analysis = snapshot.get("analysis_result")
         if not isinstance(analysis, dict):
             analysis = {}
         puzzle = snapshot.get("puzzle_order")
+        hardness = snapshot.get("puzzle_hardness")
         config_hash = str(snapshot.get("config_hash") or "")
         signal_type = str(snapshot.get("signal_type") or "")
         analysis_status = str(snapshot.get("analysis_status") or "")
@@ -218,6 +283,7 @@ def render_saved_results() -> None:
             "Típus": _SIGNAL_TYPE_LABELS.get(signal_type, signal_type or "—"),
             "Vizsgálati személy": snapshot.get("participant_id") or "—",
             "Feladvány": str(puzzle) if puzzle is not None else "—",
+            "Nehézség": hardness if hardness else "—",
             "Csoport": snapshot.get("group_label") or "—",
             "Állapot": _RESULT_STATUS_LABELS.get(
                 analysis_status, analysis_status or "—"
@@ -231,24 +297,64 @@ def render_saved_results() -> None:
             ),
         })
     st.dataframe(pd.DataFrame(rows), hide_index=True)
+    st.caption(f"Összes mentett eredmény: {len(saved)}")
 
-    hashes = snapshots.primary_config_hashes(saved)
-    if len(hashes) > 1:
-        st.warning(
-            "Figyelem: az elsődleges elemzésre alkalmas mentett eredmények "
-            "eltérő config_hash értékkel rendelkeznek. Ezeket nem szabad "
-            "automatikusan összevonni."
+    if show_participant_breakdown:
+        participant_counts: dict[str, int] = {}
+        for snapshot in saved:
+            participant = str(snapshot.get("participant_id") or "—")
+            participant_counts[participant] = (
+                participant_counts.get(participant, 0) + 1
+            )
+        st.dataframe(
+            pd.DataFrame([
+                {
+                    "Vizsgálati személy": participant,
+                    "Mentett eredmények": count,
+                }
+                for participant, count in participant_counts.items()
+            ]),
+            hide_index=True,
         )
 
+    if show_mixed_config_warning:
+        legacy = [
+            snapshot for snapshot in saved
+            if str(snapshot.get("schema_version"))
+            != snapshots.SNAPSHOT_SCHEMA_VERSION
+        ]
+        if legacy:
+            st.warning(
+                "A szakdolgozati gyűjtemény régi sémájú pillanatképet "
+                "tartalmaz; a batch nem futtatható, amíg a gyűjteményt nem "
+                "törlöd."
+            )
+        fingerprints = snapshots.primary_protocol_fingerprints(saved)
+        if len(fingerprints) > 1:
+            st.warning(
+                "Figyelem: az elsődleges elemzésre alkalmas mentett "
+                "eredmények eltérő protocol-ujjlenyomattal rendelkeznek. "
+                "Ezeket nem szabad automatikusan összevonni."
+            )
 
-def render_export_downloads() -> None:
+
+def render_export_downloads(
+    saved: list[dict[str, Any]] | None = None,
+    *,
+    results_key: str = THESIS_RESULTS_KEY,
+    download_key_prefix: str = "mfdfa",
+    filename_prefix: str = "",
+) -> None:
     """Render the client-side summary and q-level CSV downloads."""
-    saved = get_saved_results()
+    if saved is None:
+        saved = get_results(results_key)
     if not saved:
         return
 
     try:
-        bundle = csv_export.build_export_bundle(saved)
+        bundle = csv_export.build_export_bundle(
+            saved, filename_prefix=filename_prefix
+        )
     except (ValueError, TypeError) as exc:
         st.error(f"Az export nem készíthető el: {exc}")
         return
@@ -267,7 +373,7 @@ def render_export_downloads() -> None:
             data=bundle.summary_csv,
             file_name=bundle.summary_filename,
             mime="text/csv",
-            key="mfdfa_download_summary",
+            key=f"{download_key_prefix}_download_summary",
             help=(
                 "Egy sor mentett eredményenként; a részletes q-értékek "
                 "a másik fájlban vannak."
@@ -280,7 +386,7 @@ def render_export_downloads() -> None:
             data=bundle.q_values_csv,
             file_name=bundle.q_values_filename,
             mime="text/csv",
-            key="mfdfa_download_q_values",
+            key=f"{download_key_prefix}_download_q_values",
             help="Hosszú formátum: egy sor result_id × sáv × q.",
             on_click="ignore",
         )

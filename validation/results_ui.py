@@ -6,13 +6,14 @@ without re-running the MFDFA package or relying on participant data.
 import re
 import sys
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from streamlit.testing.v1 import AppTest  # noqa: E402
+from pages import mf_dfa as mf_dfa_page  # noqa: E402
 from validation._common import Check, engine, print_header  # noqa: E402
 from utils import csv_export as ce  # noqa: E402
 from utils import results as rr  # noqa: E402
@@ -39,6 +40,14 @@ def click_save(at):
     button.click().run()
 
 
+def select_hardness(at, value="easy"):
+    for element in at.selectbox:
+        if element.label == "Feladvány nehézsége":
+            element.set_value(value)
+            return
+    raise AssertionError("hardness selectbox not found")
+
+
 def export_buttons(at):
     return list(at.get("download_button"))
 
@@ -52,7 +61,7 @@ def export_caption(at) -> str:
 
 
 _EXPORT_PAIR_RE = re.compile(
-    r"mfdfa_(summary|q_values)_([0-9]{8}T[0-9]{6}Z)\.csv"
+    r"mfdfa_manual_(summary|q_values)_([0-9]{8}T[0-9]{6}Z)\.csv"
 )
 
 
@@ -82,7 +91,7 @@ def run_app(n=714, generated=False, manual=False,
             rerun_after_save=False, change_after_save=None,
             save_again=False, upload_sha256="a" * 64,
             surrogate_before_save=None):
-    seen = {"assembled": [], "rendered": []}
+    seen: dict[str, Any] = {"assembled": [], "rendered": [], "run_calls": 0}
     original_run = engine.run_mfdfa
     original_assemble = rr.assemble_mfdfa_result
     original_render = rui.render_results_panel
@@ -90,6 +99,7 @@ def run_app(n=714, generated=False, manual=False,
 
     def tracked_run(y, lag_start, lag_stop, lag_num, q_start, q_stop, q_num,
                     order):
+        seen["run_calls"] += 1
         return fake_run_mfdfa(
             y, lag_start, lag_stop, lag_num, q_start, q_stop, q_num,
             order, damage=damage, empty_robust=empty_robust,
@@ -179,6 +189,9 @@ def run_app(n=714, generated=False, manual=False,
                 raise AssertionError("surrogate parameter widgets not found")
             at.run()
         if save_result:
+            if not generated:
+                select_hardness(at)
+                at.run()
             for _ in range(save_count):
                 click_save(at)
             if rerun_after_save:
@@ -187,6 +200,9 @@ def run_app(n=714, generated=False, manual=False,
                 change_after_save(at)
                 at.run()
                 if save_again:
+                    if not generated:
+                        select_hardness(at)
+                        at.run()
                     click_save(at)
     finally:
         engine.run_mfdfa = original_run
@@ -278,6 +294,8 @@ def main() -> None:
     at, seen = run_app()
     c.ok("AppTest upload: no uncaught exception", len(at.exception) == 0,
          str(at.exception))
+    c.ok("AppTest pipeline: one run_mfdfa call per upload rerun",
+         seen["run_calls"] == 1)
     c.ok("AppTest upload: primary panel and metadata are visible",
          "Eredmények összefoglalója" in subheaders(at)
          and "Az elemzés azonosítói" in subheaders(at))
@@ -453,6 +471,8 @@ def main() -> None:
 
     # --- Cascade: primary panel and theoretical reference remain available ---
     at, seen = run_app(generated=True)
+    c.ok("AppTest pipeline: one run_mfdfa call per cascade rerun",
+         seen["run_calls"] == 1)
     rendered = seen["rendered"][-1]
     c.ok("AppTest cascade: primary result and cascade reference are rendered",
          rendered["analysis_status"] == "primary_prescribed"
@@ -488,11 +508,12 @@ def main() -> None:
         at, seen = run_app(save_result=True, rerun_after_save=True)
     finally:
         setattr(rui.st, "download_button", original_download_button)
-    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    saved = at.session_state[rui.MANUAL_RESULTS_KEY]
     snapshot = saved[0]
     c.ok("AppTest snapshot: explicit save persists one upload record",
          len(saved) == 1
-         and snapshot["schema_version"] == "1"
+         and snapshot["schema_version"] == "2"
+         and snapshot["puzzle_hardness"] == "easy"
          and snapshot["signal_type"] == "upload"
          and snapshot["source_file"] == "series.csv"
          and snapshot["input_file_sha256"] == "a" * 64
@@ -556,10 +577,12 @@ def main() -> None:
         summary_capture["file_name"], str
     ):
         export_id = summary_capture["file_name"][
-            len("mfdfa_summary_"):-len(".csv")
+            len("mfdfa_manual_summary_"):-len(".csv")
         ]
     expected_bundle = (
-        ce.build_export_bundle(saved, export_id=export_id)
+        ce.build_export_bundle(
+            saved, export_id=export_id, filename_prefix="manual_"
+        )
         if export_id else None
     )
     c.ok("AppTest export: UI passes the exact bundle bytes and filenames",
@@ -582,7 +605,7 @@ def main() -> None:
         save_result=True,
         surrogate_before_save=(37, 9),
     )
-    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    saved = at.session_state[rui.MANUAL_RESULTS_KEY]
     c.ok("AppTest snapshot: non-default pre-run surrogate parameters persist",
          len(saved) == 1
          and saved[0]["surrogate_binding"]["n_surrogates"] == 37
@@ -596,7 +619,7 @@ def main() -> None:
         n_surrogates=20,
         save_result=True,
     )
-    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    saved = at.session_state[rui.MANUAL_RESULTS_KEY]
     c.ok("AppTest snapshot: successful shuffle provenance is retained",
          len(saved) == 1
          and saved[0]["analysis_result"]["shuffle_status"] == "success"
@@ -610,7 +633,7 @@ def main() -> None:
         save_count=2,
         surrogate_before_save=(37, 9),
     )
-    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    saved = at.session_state[rui.MANUAL_RESULTS_KEY]
     c.ok("AppTest snapshot: repeated save is idempotent",
          len(saved) == 1
          and saved[0]["surrogate_binding"]["n_surrogates"] == 37
@@ -628,12 +651,12 @@ def main() -> None:
         change_after_save=change_q_start,
         save_again=True,
     )
-    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    saved = at.session_state[rui.MANUAL_RESULTS_KEY]
     c.ok("AppTest snapshot: changed configuration creates a new result",
          len(saved) == 2
          and saved[0]["config_hash"] != saved[1]["config_hash"])
-    c.ok("AppTest snapshot: mixed primary configurations warn",
-         any("config_hash" in element.value for element in at.warning))
+    c.ok("AppTest snapshot: manual collection has no mixed-config warning",
+         not any("config_hash" in element.value for element in at.warning))
     expected_q_count = sum(
         len(item["analysis_result"]["q_rows"]) for item in saved
     )
@@ -649,7 +672,7 @@ def main() -> None:
         save_result=True,
         change_after_save=change_q_start,
     )
-    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    saved = at.session_state[rui.MANUAL_RESULTS_KEY]
     c.ok("AppTest snapshot: later configuration change cannot alter saved row",
          len(saved) == 1
          and saved[0]["analysis_result"]["config"]["q_start"] == -5.0
@@ -670,7 +693,7 @@ def main() -> None:
         change_after_save=change_file,
         save_again=True,
     )
-    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    saved = at.session_state[rui.MANUAL_RESULTS_KEY]
     c.ok("AppTest snapshot: changing files preserves old rows and saves new ones",
          len(saved) == 2
          and saved[0]["source_file"] == "series.csv"
@@ -681,14 +704,14 @@ def main() -> None:
     c.ok("AppTest snapshot: invalid upload metadata disables saving",
          len(buttons) == 1
          and buttons[0].disabled
-         and at.session_state[rui.SAVED_RESULTS_KEY] == [])
+         and at.session_state[rui.MANUAL_RESULTS_KEY] == [])
 
     at, seen = run_app(
         n=200,
         save_result=True,
         surrogate_before_save=(31, 7),
     )
-    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    saved = at.session_state[rui.MANUAL_RESULTS_KEY]
     c.ok("AppTest snapshot: failed-band save keeps empty estimates",
          len(saved) == 1
          and saved[0]["analysis_status"] == "invalid_band"
@@ -710,7 +733,7 @@ def main() -> None:
          f"buttons={len(buttons)}")
 
     at, seen = run_app(generated=True, save_result=True)
-    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    saved = at.session_state[rui.MANUAL_RESULTS_KEY]
     c.ok("AppTest snapshot: cascade save records generation provenance",
          len(saved) == 1
          and saved[0]["signal_type"] == "cascade"
@@ -738,7 +761,7 @@ def main() -> None:
         change_after_surrogate=change_seed_after_surrogate,
         save_result=True,
     )
-    saved = at.session_state[rui.SAVED_RESULTS_KEY]
+    saved = at.session_state[rui.MANUAL_RESULTS_KEY]
     c.ok("AppTest snapshot: stale shuffle summary is not attached",
          len(saved) == 1
          and saved[0]["analysis_result"]["shuffle_status"] == "not_run"
@@ -748,7 +771,7 @@ def main() -> None:
          and saved[0]["analysis_result"]["shuffle_seed"] is None)
 
     at = AppTest.from_file(str(PAGE))
-    at.session_state[rui.SAVED_RESULTS_KEY] = [{"result_id": "res_bad"}]
+    at.session_state[rui.MANUAL_RESULTS_KEY] = [{"result_id": "res_bad"}]
     at.run()
     c.ok("AppTest export: malformed snapshot fails gracefully",
          len(at.exception) == 0
@@ -756,6 +779,76 @@ def main() -> None:
                  for element in at.error)
          and not export_buttons(at),
          str(at.exception))
+
+    # --- manual hardness dropdown ---
+    at, seen = run_app()
+    hardness = next(
+        element for element in at.selectbox
+        if element.label == "Feladvány nehézsége"
+    )
+    buttons = save_buttons(at)
+    c.ok("hardness: starts empty and disables saving",
+         hardness.value is None
+         and len(buttons) == 1 and buttons[0].disabled)
+    c.ok("hardness: reference caption is non-binding",
+         any("javasolt nehézség: easy" in str(element.value)
+             for element in at.caption))
+    select_hardness(at, "medium")
+    at.run()
+    buttons = save_buttons(at)
+    hardness = next(
+        element for element in at.selectbox
+        if element.label == "Feladvány nehézsége"
+    )
+    c.ok("hardness: choosing a value enables saving",
+         hardness.value == "medium"
+         and len(buttons) == 1 and not buttons[0].disabled)
+
+    at, seen = run_app(save_result=True)
+    saved = at.session_state[rui.MANUAL_RESULTS_KEY]
+    c.ok("hardness: manual snapshot stores the explicit value",
+         len(saved) == 1 and saved[0]["puzzle_hardness"] == "easy")
+    c.ok("AppTest manual table: hardness column is visible",
+         any("Nehézség" in str(frame.value.columns.tolist())
+             for frame in at.dataframe))
+    change_file(at)
+    at.run()
+    hardness = next(
+        element for element in at.selectbox
+        if element.label == "Feladvány nehézsége"
+    )
+    buttons = save_buttons(at)
+    c.ok("hardness: a new file resets the selection and disables saving",
+         hardness.value is None
+         and len(buttons) == 1 and buttons[0].disabled)
+
+    # --- manual clear action ---
+    at, seen = run_app(save_result=True)
+    at.session_state[rui.THESIS_RESULTS_KEY] = [
+        at.session_state[rui.MANUAL_RESULTS_KEY][0]
+    ]
+    at.run()
+    clear_checkbox = next(
+        checkbox for checkbox in at.checkbox
+        if checkbox.label == "Megerősítem a teljes kézi gyűjtemény törlését"
+    )
+    clear_checkbox.check().run()
+    clear_button = next(
+        button for button in at.button
+        if button.label == "Kézi gyűjtemény törlése"
+    )
+    c.ok("AppTest manual clear: button is enabled after confirmation",
+         not clear_button.disabled)
+    clear_button.click().run()
+    c.ok("AppTest manual clear: removes only the manual collection",
+         at.session_state[rui.MANUAL_RESULTS_KEY] == []
+         and at.session_state[rui.THESIS_RESULTS_KEY] != []
+         and at.session_state["database"] != {}
+         and at.session_state[
+             mf_dfa_page.MANUAL_CLEAR_CONFIRM_KEY
+         ] is False)
+    c.ok("AppTest manual clear: download section is hidden",
+         "CSV letöltése" not in subheaders(at))
 
     c.finish()
 

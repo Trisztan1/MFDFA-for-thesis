@@ -39,8 +39,8 @@ from typing import Any, Iterable, Sequence, cast
 import numpy as np
 
 
-SUMMARY_FILENAME_TEMPLATE = "mfdfa_summary_{export_id}.csv"
-Q_VALUES_FILENAME_TEMPLATE = "mfdfa_q_values_{export_id}.csv"
+SUMMARY_FILENAME_TEMPLATE = "mfdfa_{prefix}summary_{export_id}.csv"
+Q_VALUES_FILENAME_TEMPLATE = "mfdfa_{prefix}q_values_{export_id}.csv"
 
 _EXPORT_ID_RE = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 
@@ -176,6 +176,7 @@ SUMMARY_COLUMNS: tuple[str, ...] = (
         "signal_type",
         "participant_id",
         "puzzle_order",
+        "puzzle_hardness",
         "group_label",
         "display_sampling_rate_hz",
         "app_revision",
@@ -314,6 +315,7 @@ def summary_row(snapshot: dict[str, Any]) -> dict[str, Any]:
         "signal_type": snapshot.get("signal_type"),
         "participant_id": snapshot.get("participant_id"),
         "puzzle_order": snapshot.get("puzzle_order"),
+        "puzzle_hardness": snapshot.get("puzzle_hardness"),
         "group_label": snapshot.get("group_label"),
         "display_sampling_rate_hz": snapshot.get(
             "display_sampling_rate_hz"
@@ -496,8 +498,11 @@ def build_export_bundle(
     saved: Iterable[dict[str, Any]],
     *,
     export_id: str | None = None,
+    filename_prefix: str = "",
 ) -> ExportBundle:
     """Serialize the saved snapshots into the summary and q-level CSVs."""
+    if filename_prefix not in ("", "manual_"):
+        raise ValueError("Az export fájlnév-előtagja érvénytelen.")
     snapshots = list(saved)
     resolved_export_id = (
         new_export_id() if export_id is None else _validate_export_id(export_id)
@@ -507,10 +512,12 @@ def build_export_bundle(
     return ExportBundle(
         export_id=resolved_export_id,
         summary_filename=SUMMARY_FILENAME_TEMPLATE.format(
-            export_id=resolved_export_id
+            prefix=filename_prefix,
+            export_id=resolved_export_id,
         ),
         q_values_filename=Q_VALUES_FILENAME_TEMPLATE.format(
-            export_id=resolved_export_id
+            prefix=filename_prefix,
+            export_id=resolved_export_id,
         ),
         summary_csv=_csv_bytes(summary_records, SUMMARY_COLUMNS),
         q_values_csv=_csv_bytes(q_records, Q_VALUE_COLUMNS),

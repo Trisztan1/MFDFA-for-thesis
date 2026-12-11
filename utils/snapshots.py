@@ -23,13 +23,40 @@ import numpy as np
 from utils import results as rr
 
 
-SNAPSHOT_SCHEMA_VERSION = "1"
+SNAPSHOT_SCHEMA_VERSION = "2"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 _PARTICIPANT_RE = re.compile(r"v\.sz\._[1-9][0-9]*$")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}$")
 _GROUP_LABELS = ("amateur", "advanced", "master")
 _SIGNAL_TYPES = ("upload", "cascade")
+
+# Fixed presentation order for every participant (feature.md R1).
+PUZZLE_HARDNESS_BY_ORDER: dict[int, str] = {
+    1: "easy",
+    2: "medium",
+    3: "hard",
+    4: "hard",
+    5: "easy",
+    6: "medium",
+    7: "hard",
+    8: "medium",
+    9: "easy",
+}
+PUZZLE_HARDNESS_LABELS = ("easy", "medium", "hard")
+
+
+def _hardness_for_order(order: Any) -> str | None:
+    if isinstance(order, (bool, np.bool_)) or not isinstance(
+        order, (int, np.integer)
+    ):
+        return None
+    return PUZZLE_HARDNESS_BY_ORDER.get(int(order))
+
+
+def puzzle_hardness(order: Any) -> str | None:
+    """Return the fixed hardness label for a puzzle order, or ``None``."""
+    return _hardness_for_order(order)
 
 
 def app_revision() -> str:
@@ -113,6 +140,96 @@ def primary_config_hashes(saved: list[dict[str, Any]]) -> list[str]:
     return sorted(hashes)
 
 
+_PROTOCOL_CONFIG_FIELDS = (
+    "lag_start_log10",
+    "lag_num_requested",
+    "q_start",
+    "q_stop",
+    "q_num_requested",
+    "dfa_order",
+    "robust_q_width_max",
+    "robust_positive_q_only",
+    "robust_f_floor",
+    "band_margin_factor",
+    "min_decades",
+    "min_band_points",
+    "band_rule_version",
+)
+
+
+def protocol_payload(
+    config: dict[str, Any], n_observations: int
+) -> dict[str, Any]:
+    """Return the canonical requested-protocol payload for a config."""
+    payload = {
+        field: config.get(field) for field in _PROTOCOL_CONFIG_FIELDS
+    }
+    lag_stop = config.get("lag_stop_log10")
+    n = int(n_observations)
+    if (
+        isinstance(lag_stop, (int, float))
+        and n >= 4
+        and abs(float(lag_stop) - np.log10(n // 4)) <= 1e-12
+    ):
+        payload["lag_stop_token"] = "N//4"
+    else:
+        payload["lag_stop_token"] = lag_stop
+    return payload
+
+
+def protocol_fingerprint_from_config(
+    config: dict[str, Any], n_observations: int
+) -> str:
+    """Hash the canonical requested-protocol payload of a config dict."""
+    payload = protocol_payload(config, n_observations)
+    serialized = json.dumps(
+        _json_native(payload),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    )
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def protocol_fingerprint(snapshot: dict[str, Any]) -> str:
+    """Hash the requested protocol fields of one saved snapshot."""
+    analysis = snapshot.get("analysis_result")
+    if not isinstance(analysis, dict):
+        raise ValueError(
+            "A mentett eredmény elemzési adatai hiányoznak; a "
+            "protocol-ujjlenyomat nem számítható."
+        )
+    config = analysis.get("config")
+    if not isinstance(config, dict):
+        raise ValueError(
+            "A konfiguráció hiányzik; a protocol-ujjlenyomat nem számítható."
+        )
+    qc = analysis.get("qc")
+    n_value = qc.get("n_observations") if isinstance(qc, dict) else None
+    n_observations = (
+        int(n_value)
+        if isinstance(n_value, (int, float, str))
+        else 0
+    )
+    return protocol_fingerprint_from_config(config, n_observations)
+
+
+def primary_protocol_fingerprints(
+    saved: list[dict[str, Any]],
+) -> list[str]:
+    """Return sorted fingerprints from primary-eligible saved snapshots."""
+    fingerprints = set()
+    for item in saved:
+        if not item.get("primary_analysis_eligible"):
+            continue
+        try:
+            fingerprints.add(protocol_fingerprint(item))
+        except ValueError:
+            continue
+    return sorted(fingerprints)
+
+
 def _require_upload_identity(identity: dict[str, Any]) -> tuple[str, int, str]:
     if not identity.get("metadata_valid"):
         raise ValueError(
@@ -152,6 +269,7 @@ def build_snapshot(
     display_sampling_rate_hz: int | float | None,
     cascade_generation: dict[str, Any] | None,
     current_shuffle_binding: dict[str, Any] | None,
+    puzzle_hardness: str | None = None,
 ) -> dict[str, Any]:
     """Build one immutable, provenance-stamped result snapshot.
 
@@ -163,6 +281,14 @@ def build_snapshot(
     signal_type = analysis_result.get("signal_type")
     if signal_type not in _SIGNAL_TYPES:
         raise ValueError("Ismeretlen jeltípus; a mentés nem lehetséges.")
+
+    if (
+        puzzle_hardness is not None
+        and puzzle_hardness not in PUZZLE_HARDNESS_LABELS
+    ):
+        raise ValueError(
+            "A feladvány nehézsége easy, medium vagy hard lehet."
+        )
 
     if analysis_result.get("shuffle_status") not in (
         rr.SHUFFLE_NOT_RUN,
@@ -272,6 +398,13 @@ def build_snapshot(
                 "lehetséges."
             ) from None
 
+    if signal_type == "cascade":
+        resolved_hardness = None
+    elif puzzle_hardness is not None:
+        resolved_hardness = puzzle_hardness
+    else:
+        resolved_hardness = _hardness_for_order(puzzle_order)
+
     snapshot: dict[str, Any] = {
         "schema_version": SNAPSHOT_SCHEMA_VERSION,
         "result_id": f"res_{uuid.uuid4().hex}",
@@ -284,6 +417,7 @@ def build_snapshot(
         "signal_type": signal_type,
         "participant_id": participant_id,
         "puzzle_order": puzzle_order,
+        "puzzle_hardness": resolved_hardness,
         "group_label": group_label,
         "display_sampling_rate_hz": sampling_rate,
         "app_revision": app_revision(),

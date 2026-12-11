@@ -1,18 +1,19 @@
 {
-  "description": "Frozen analysis protocol for the IAAFT calibration (engine freeze, 2026-11-22).",
-  "role": "Source of truth for every number reported in the thesis and for all IAAFT calibration results. The interactive app is a demo; its widget defaults differ as recorded under app_defaults, and app results at any widget settings are exploratory.",
+  "description": "Frozen analysis protocol for the thesis MF-DFA band and the IAAFT calibration (engine freeze, 2026-11-22; band-policy reconciliation, 2026-12-11).",
+  "role": "Source of truth for the thesis MF-DFA band and for all IAAFT calibration results. The app's pre-specified band (lag start 0.5, 100 lags, utils.pages_logic.mf_band_rule) is the thesis protocol; manual-band analyses remain exploratory. The top-level lag_grid, fit_band, and IAAFT fields are frozen validation-harness/calibration settings, not the thesis batch grid. The interactive app's remaining widget defaults are recorded under app_defaults.",
   "app_defaults": {
-    "note": "The interactive pages use these widget defaults; they differ from this protocol in lag-grid density, range, and fit-band rule.",
+    "note": "The interactive pages use these widget defaults; the MF-DFA page's pre-specified band is the thesis protocol while its manual band mode remains exploratory. The top-level lag_grid/fit_band fields are the frozen harness/calibration settings, not the thesis batch grid.",
     "mf_dfa": {
       "lag_start_log10": 0.5,
-      "lag_stop_log10": 3.6,
+      "lag_stop_log10": "log10(N // 4) per signal (utils.pages_logic.lag_stop_default)",
       "lag_num": 100,
       "q_start": -5.0,
       "q_stop": 5.0,
       "q_num": 101,
       "order": 1,
-      "fit_start_rule": "first lag index with s >= 10 (utils.pages_logic.default_fit_start)",
-      "fit_end_rule": "last slider index (len(lag_mf) - 1), exclusive slice"
+      "fit_start_rule": "utils.pages_logic.mf_band_rule: max(10, 2*L + 1)",
+      "fit_end_rule": "utils.pages_logic.mf_band_rule: primary max(int(n_fit / 1.5), one-decade floor), sensitivity int(n_fit / 2), capped at N//4",
+      "band_mode": "Előírt sáv (prescribed) is the thesis protocol; Kézi sáv (manual) remains exploratory"
     },
     "dfa": {
       "lag_start_log10": 0.5,

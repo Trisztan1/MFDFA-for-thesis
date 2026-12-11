@@ -278,6 +278,24 @@ def main() -> None:
         and bundle.q_values_filename
         == f"mfdfa_q_values_{EXPORT_ID}.csv",
     )
+    manual_bundle = ce.build_export_bundle(
+        saved, export_id=EXPORT_ID, filename_prefix="manual_"
+    )
+    c.ok(
+        "bundle: manual prefix produces the split filenames",
+        manual_bundle.summary_filename
+        == f"mfdfa_manual_summary_{EXPORT_ID}.csv"
+        and manual_bundle.q_values_filename
+        == f"mfdfa_manual_q_values_{EXPORT_ID}.csv"
+        and manual_bundle.summary_csv == bundle.summary_csv
+        and manual_bundle.q_values_csv == bundle.q_values_csv,
+    )
+    c.ok(
+        "bundle: unknown filename prefix is rejected",
+        raises(lambda: ce.build_export_bundle(
+            saved, export_id=EXPORT_ID, filename_prefix="other_"
+        )),
+    )
 
     # --- parse outputs ---
     summary_text = bundle.summary_csv.decode("utf-8")
@@ -296,10 +314,19 @@ def main() -> None:
         tuple(q_reader.fieldnames or ()) == ce.Q_VALUE_COLUMNS,
     )
     c.ok(
-        "schema: summary schema has 178 unique columns",
-        len(ce.SUMMARY_COLUMNS) == 178
+        "schema: summary schema has 179 unique columns",
+        len(ce.SUMMARY_COLUMNS) == 179
         and len(ce.SUMMARY_COLUMNS) == len(set(ce.SUMMARY_COLUMNS)),
         f"count={len(ce.SUMMARY_COLUMNS)}",
+    )
+    c.ok(
+        "schema: puzzle_hardness immediately follows puzzle_order",
+        ce.SUMMARY_COLUMNS.index("puzzle_hardness")
+        == ce.SUMMARY_COLUMNS.index("puzzle_order") + 1,
+    )
+    c.ok(
+        "schema: no hardness_source column is added",
+        "hardness_source" not in ce.SUMMARY_COLUMNS,
     )
     c.ok(
         "schema: q schema is exactly the 11 documented columns",
@@ -397,6 +424,7 @@ def main() -> None:
         == success_snapshot["analysis_signal_sha256"]
         and success_row["participant_id"] == "v.sz._1"
         and success_row["puzzle_order"] == "1"
+        and success_row["puzzle_hardness"] == "easy"
         and success_row["group_label"] == "amateur"
         and success_row["display_sampling_rate_hz"] == "150.0"
         and success_row["software_version_python"]
@@ -525,6 +553,7 @@ def main() -> None:
         manual_row["analysis_status"] == "manual_exploratory"
         and manual_row["is_prespecified_band"] == "0"
         and manual_row["primary_analysis_eligible"] == "False"
+        and manual_row["puzzle_hardness"] == "easy"
         and manual_row["sensitivity_status"] == "not_available"
         and manual_row["sensitivity_delta_alpha_robust"] == ""
         and manual_row["delta_alpha_sensitivity_minus_primary"] == "",
@@ -572,6 +601,7 @@ def main() -> None:
         cascade_row["source_file"] == ""
         and cascade_row["input_file_sha256"] == ""
         and cascade_row["participant_id"] == ""
+        and cascade_row["puzzle_hardness"] == ""
         and cascade_row["display_sampling_rate_hz"] == ""
         and cascade_row["identity_metadata_valid"] == ""
         and cascade_row["surrogate_binding_n_surrogates"] == ""

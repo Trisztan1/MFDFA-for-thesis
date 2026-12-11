@@ -144,6 +144,21 @@ def main() -> None:
     c.ok("snapshot: software version keys are present",
          {"python", "mfdfa", "numpy", "pandas", "streamlit"}
          == set(snapshot["software_versions"]))
+    c.ok("snapshot: derived puzzle hardness follows the fixed mapping",
+         snapshot["puzzle_hardness"] == "easy"
+         and rs.puzzle_hardness(1) == "easy"
+         and rs.puzzle_hardness(2) == "medium"
+         and rs.puzzle_hardness(3) == "hard"
+         and rs.puzzle_hardness(4) == "hard"
+         and rs.puzzle_hardness(5) == "easy"
+         and rs.puzzle_hardness(6) == "medium"
+         and rs.puzzle_hardness(7) == "hard"
+         and rs.puzzle_hardness(8) == "medium"
+         and rs.puzzle_hardness(9) == "easy"
+         and rs.puzzle_hardness(10) is None
+         and rs.puzzle_hardness(None) is None
+         and rs.puzzle_hardness("3") is None
+         and rs.puzzle_hardness(True) is None)
 
     snapshot_again = rs.build_snapshot(
         result,
@@ -160,6 +175,61 @@ def main() -> None:
          and snapshot_again["result_id"] != snapshot["result_id"])
     c.ok("snapshot: duplicate detection uses the canonical key",
          rs.is_duplicate_snapshot(snapshot_again, [snapshot]))
+
+    explicit_snapshot = rs.build_snapshot(
+        result,
+        signal=signal,
+        identity=identity,
+        source_file="series.csv",
+        input_file_sha256=FILE_HASH,
+        display_sampling_rate_hz=150,
+        cascade_generation=None,
+        current_shuffle_binding=binding,
+        puzzle_hardness="medium",
+    )
+    c.ok("snapshot: explicit hardness is used as-is",
+         explicit_snapshot["puzzle_hardness"] == "medium")
+    explicit_hard_snapshot = rs.build_snapshot(
+        result,
+        signal=signal,
+        identity=identity,
+        source_file="series.csv",
+        input_file_sha256=FILE_HASH,
+        display_sampling_rate_hz=150,
+        cascade_generation=None,
+        current_shuffle_binding=binding,
+        puzzle_hardness="hard",
+    )
+    c.ok("snapshot: a different explicit hardness changes the key",
+         explicit_hard_snapshot["puzzle_hardness"] == "hard"
+         and explicit_hard_snapshot["snapshot_key"]
+         != explicit_snapshot["snapshot_key"])
+    c.ok("snapshot: invalid explicit hardness is rejected",
+         raises(lambda: rs.build_snapshot(
+             result,
+             signal=signal,
+             identity=identity,
+             source_file="series.csv",
+             input_file_sha256=FILE_HASH,
+             display_sampling_rate_hz=150,
+             cascade_generation=None,
+             current_shuffle_binding=binding,
+             puzzle_hardness="extreme",
+         )))
+
+    out_of_range_snapshot = rs.build_snapshot(
+        result,
+        signal=signal,
+        identity={**identity, "puzzle_order": 10},
+        source_file="series.csv",
+        input_file_sha256=FILE_HASH,
+        display_sampling_rate_hz=150,
+        cascade_generation=None,
+        current_shuffle_binding=binding,
+    )
+    c.ok("snapshot: out-of-range order stores empty hardness",
+         out_of_range_snapshot["puzzle_order"] == 10
+         and out_of_range_snapshot["puzzle_hardness"] is None)
 
     not_run_result = copy.deepcopy(result)
     not_run_result.update(rr.empty_shuffle_summary())
@@ -287,6 +357,7 @@ def main() -> None:
          and cascade_snapshot["input_file_sha256"] is None
          and cascade_snapshot["participant_id"] is None
          and cascade_snapshot["puzzle_order"] is None
+         and cascade_snapshot["puzzle_hardness"] is None
          and cascade_snapshot["group_label"] is None
          and cascade_snapshot["n_levels"] == 14
          and cascade_snapshot["split_p"] == 0.3
@@ -331,8 +402,26 @@ def main() -> None:
 
     mismatched = copy.deepcopy(snapshot)
     mismatched["config_hash"] = "b" * 64
-    c.ok("snapshot: mixed primary configurations are detectable",
-         len(rs.primary_config_hashes([snapshot, mismatched])) == 2)
+    fingerprint = rs.protocol_fingerprint(snapshot)
+    c.ok("snapshot: protocol fingerprint ignores config_hash",
+         rs.protocol_fingerprint(mismatched) == fingerprint)
+
+    changed_protocol = copy.deepcopy(snapshot)
+    changed_protocol["analysis_result"]["config"]["q_num_requested"] = 99
+    c.ok("snapshot: protocol fingerprint changes with requested q_num",
+         rs.protocol_fingerprint(changed_protocol) != fingerprint
+         and len(rs.primary_protocol_fingerprints(
+             [snapshot, changed_protocol]
+         )) == 2)
+
+    changed_lag_stop = copy.deepcopy(snapshot)
+    changed_lag_stop["analysis_result"]["config"]["lag_stop_log10"] = 3.0
+    c.ok("snapshot: protocol fingerprint changes with a non-default lag stop",
+         rs.protocol_fingerprint(changed_lag_stop) != fingerprint)
+
+    c.ok("snapshot: protocol fingerprint ignores shuffle state",
+         rs.protocol_fingerprint(snapshot)
+         == rs.protocol_fingerprint(pre_run_snapshot))
 
     immutable_snapshot = rs.build_snapshot(
         result,

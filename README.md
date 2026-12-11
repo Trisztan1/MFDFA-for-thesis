@@ -94,7 +94,12 @@ one-decade floor, whichever is larger; the sensitivity band uses
 `int(n_fit / 2)`. The grid may be extended for display, but the fit band never
 goes above `N/4`; the sliders are exploratory, the pre-specified band is the
 confirmatory one. A band shorter than one decade or with fewer than six
-points is flagged as too short, not fitted.
+points is flagged as too short, not fitted. The app's pre-specified band
+(lag start 0.5, 100 lags, `utils.pages_logic.mf_band_rule`) is the thesis
+protocol; manual-band analyses remain exploratory. The frozen
+`validation/iaaft_protocol.json` top-level `lag_grid`/`fit_band`/IAAFT fields
+are the validation-harness and calibration settings, not the thesis batch
+grid.
 
 ### 6. Asymmetry sign convention — check before quoting
 
