@@ -847,6 +847,8 @@ def run_batch(
         except Exception as exc:  # one file must not stop the batch
             counts["failed"] += 1
             rows.append(_row(item, "failed", reason=str(exc)))
+            if progress is not None:
+                progress(processed, total, item.file.filename)
             continue
 
         existing = next(

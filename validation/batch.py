@@ -533,6 +533,48 @@ def main() -> None:
          and partial.rows[0]["status"] == "failed"
          and partial.rows[1]["status"] == "saved")
 
+    # --- progress sequence: saved, duplicate, skipped, failed ---
+    progress_files = make_resolved(
+        ["puzzle_00.csv", "puzzle_01.csv", "puzzle_02.csv", "puzzle_03.csv"],
+        [1000, 1100, 1200, 1300],
+    )
+    progress_events = []
+    progress_calls = {"n": 0}
+
+    def flaky_progress_run(y, lag_start, lag_stop, lag_num, q_start, q_stop,
+                           q_num, order):
+        progress_calls["n"] += 1
+        if progress_calls["n"] == 2:
+            raise RuntimeError("forced failure")
+        return fake_run_mfdfa(
+            y, lag_start, lag_stop, lag_num, q_start, q_stop, q_num, order
+        )
+
+    with FakeEngine(run=flaky_progress_run):
+        progress_outcome = batch.run_batch(
+            progress_files,
+            **batch_kwargs(
+                duplicates={"puzzle_02.csv": "res_existing"},
+            ),
+            progress=lambda index, total, name: progress_events.append(
+                (index, total, name)
+            ),
+        )
+    c.ok("batch: progress completes for saved, duplicate, skipped, and failed",
+         progress_outcome.saved == 1
+         and progress_outcome.duplicates == 1
+         and progress_outcome.skipped == 1
+         and progress_outcome.failed == 1
+         and progress_events == [
+             (0, 3, "puzzle_01.csv"),
+             (1, 3, "puzzle_01.csv"),
+             (1, 3, "puzzle_02.csv"),
+             (2, 3, "puzzle_02.csv"),
+             (2, 3, "puzzle_03.csv"),
+             (3, 3, "puzzle_03.csv"),
+         ],
+         f"events={progress_events}")
+
     # --- None robust width is passed as NaN ---
     def empty_robust(y, lag_start, lag_stop, lag_num, q_start, q_stop,
                      q_num, order):
