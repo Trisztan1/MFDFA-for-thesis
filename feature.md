@@ -60,7 +60,8 @@ confirmed clear action. It changes no numerical algorithm.
 
 ### Sub-feature 0 — Puzzle hardness metadata
 
-**Status:** Proposed.
+**Status:** Done (2026-12-11). Review:
+`docs/reviews/2026-12-11-puzzle-hardness.md`; both Low findings fixed.
 
 - **R1.** A pure mapping in `utils/snapshots.py` defines the fixed presentation
   order, identical for every participant: `1 easy`, `2 medium`, `3 hard`,
@@ -89,7 +90,9 @@ confirmed clear action. It changes no numerical algorithm.
 
 ### Sub-feature 1 — Staged pure pipeline and preflight
 
-**Status:** Proposed.
+**Status:** Done (2026-12-11). Review:
+`docs/reviews/2026-12-11-staged-pipeline-preflight.md`; both Low findings
+fixed.
 
 - **R6.** A new pure module `utils/pipeline.py` exposes a staged API:
   - `prepare_analysis(signal, mfdfa_parameters)` runs `run_mfdfa` once and
@@ -111,8 +114,9 @@ confirmed clear action. It changes no numerical algorithm.
 - **R8.** `utils/batch.py` exposes
   `preflight(frame, upload_hash) -> PreflightResult(eligible, n_observations,
   reason, signal)`. It reuses the page's conversion semantics
-  (`to_numpy().astype(float).ravel()`), catches `TypeError` and `ValueError`,
-  checks finiteness, `mfdfa_input_status(N) == "ok"`, and a full lowercase
+  (`to_numpy().astype(float).ravel()`), requires exactly one column
+  (`frame.shape[1] == 1`), catches `TypeError` and `ValueError`, checks
+  finiteness, `mfdfa_input_status(N) == "ok"`, and a full lowercase
   64-character SHA-256. Eligible files return the converted 1-D signal so
   execution does not convert twice; reasons are stable Hungarian strings.
   Thesis guards apply only to eligible files.
@@ -158,14 +162,16 @@ confirmed clear action. It changes no numerical algorithm.
   through the existing delete-files helper; `analysis_started` and
   `surrogate_test_run` remain untouched.
 - **R14.** Puzzle order resolution: a basename matching
-  `puzzle_([1-9][0-9]*)\.csv` (case-insensitive) takes that integer and reserves
-  it even if the file is later skipped; a basename beginning with `puzzle_` that
-  does not yield a positive integer is skipped with a reason; remaining eligible
-  unnumbered files receive the smallest positive integers not in the reserved
-  set, in insertion order; duplicate resolved orders block the run only when
-  they occur among eligible files. The read-only table is computed after
-  preflight and shows file, N, resolved order, source (`filename` /
-  `position`), derived hardness, and preflight status.
+  `puzzle_([0-9]+)\.csv` (case-insensitive) is parsed as an integer; a positive
+  value is taken and reserved even if the file is later skipped, so leading
+  zeros are allowed (`puzzle_03.csv` → 3) while `puzzle_00.csv` is skipped; a
+  basename beginning with `puzzle_` that does not yield a positive integer is
+  skipped with a reason; remaining eligible unnumbered files receive the
+  smallest positive integers not in the reserved set, in insertion order;
+  duplicate resolved orders block the run only when they occur among eligible
+  files. The read-only table is computed after preflight and shows file, N,
+  resolved order, source (`filename` / `position`), derived hardness, and
+  preflight status.
 - **R15.** Files failing preflight are reported as `skipped` with a Hungarian
   reason and produce no snapshot. The run continues.
 - **R16.** A pure `utils/batch.py` runner implements the per-file loop. For
@@ -221,7 +227,11 @@ confirmed clear action. It changes no numerical algorithm.
   identity. Canonical shuffle state is `off` for a valid analysis with
   `shuffle_status="not_run"`, `on` for `success`/`failed`, and
   `not_applicable` for an invalid-band/invalid-fit analysis, where the toggle
-  has no execution effect. The signature drives:
+  has no execution effect. For the confirmation comparison only, the
+  shuffle-state field is ignored when the stored snapshot is invalid
+  (`not_applicable`); exact-match duplicate detection still uses the full
+  signature, so an invalid duplicate may run MF-DFA once and then dedupe after
+  assembly. The signature drives:
   - exact match → `duplicate`, reuse the existing `result_id`, and perform
     zero surrogate calls; valid exact duplicates also perform zero
     `analyze_signal` calls, while an invalid exact duplicate may run MF-DFA
@@ -280,7 +290,10 @@ confirmed clear action. It changes no numerical algorithm.
   to the thesis collection. Upload saves pass the explicitly chosen hardness
   to `build_snapshot` and still require valid participant, puzzle, and group
   identity and the original-file hash. Cascade saves keep the existing
-  identity-free path and store `puzzle_hardness=None`.
+  identity-free path and store `puzzle_hardness=None`. Because
+  `puzzle_hardness` is part of the snapshot content and `snapshot_key`, a
+  manual re-save with a different hardness is a distinct snapshot; there is no
+  per-row replacement.
 - **R30.** The MF-DFA page renders the manual table (total count, hardness
   column, existing columns; cascade rows show `—` for
   participant/puzzle/group/hardness) and the manual CSV downloads. The exporter
@@ -354,15 +367,17 @@ confirmed clear action. It changes no numerical algorithm.
 - **Reuse over duplication:** the batch must call the same staged pipeline as
   the interactive page; no second copy of the analysis sequence.
 - **Verification:** run `.venv/bin/basedpyright mfdfa_engine.py pages/
-  validation/ --level error` and require no new or unexpected errors. The six
-  `run_mfdfa` argument errors at `pages/mf_dfa.py:42` and `:170` are expected
-  to disappear; report the actual baseline (likely 13) by file, rule, and
-  location. Run `.venv/bin/basedpyright utils/pipeline.py utils/batch.py
-  utils/snapshots.py utils/csv_export.py utils/results_ui.py --level error`
-  with zero errors. Run all feasible `validation/*.py` scripts, including the
-  new `batch.py`; `iaaft_phase0.py` stays under the external-oracle waiver.
-  Tests use fixed seeds and synthetic fixtures; `docs/sample_data/` is not
-  present in this checkout and must not be assumed.
+  validation/ --level error` and require no new or unexpected errors. The
+  current baseline is 19 errors; the six `run_mfdfa` argument errors at
+  `pages/mf_dfa.py:42` and `:170` are expected to disappear, leaving 13, and
+  the staged call must not move them into `utils/pipeline.py`. Report the
+  actual remaining errors by file, rule, and location. Run
+  `.venv/bin/basedpyright utils/pipeline.py utils/batch.py utils/snapshots.py
+  utils/csv_export.py utils/results_ui.py --level error` with zero errors. Run
+  all feasible `validation/*.py` scripts, including the new `batch.py`;
+  `iaaft_phase0.py` stays under the external-oracle waiver. Tests use fixed
+  seeds and synthetic fixtures; `docs/sample_data/` is not present in this
+  checkout and must not be assumed.
 
 ## Acceptance criteria
 
