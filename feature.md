@@ -131,7 +131,8 @@ fixed.
 
 ### Sub-feature 2 — Batch happy path and thesis table
 
-**Status:** Proposed.
+**Status:** Done (2026-12-11). Review:
+`docs/reviews/2026-12-11-batch-happy-path.md`; the Low finding fixed.
 
 - **R10.** Two session collections exist. The thesis collection reuses
   `mfdfa_saved_results` and is written only by the batch. The manual collection
@@ -214,7 +215,9 @@ fixed.
 
 ### Sub-feature 3 — Thesis execution safety and controls
 
-**Status:** Proposed.
+**Status:** Done (2026-12-11). Review:
+`docs/reviews/2026-12-11-thesis-execution-safety.md`; no corrective
+findings.
 
 - **R23.** When an incoming upload's basename already exists, the bytes are
   hashed and compared with the stored original hash. Identical bytes are
