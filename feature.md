@@ -287,7 +287,9 @@ findings.
 
 ### Sub-feature 4 — Manual collection and split exports
 
-**Status:** Proposed.
+**Status:** Done (2026-12-11). Review:
+`docs/reviews/2026-12-11-manual-collection-split-exports.md`; no corrective
+findings.
 
 - **R29.** The MF-DFA page's save actions write to `mfdfa_manual_results`, not
   to the thesis collection. Upload saves pass the explicitly chosen hardness
